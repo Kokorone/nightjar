@@ -1,0 +1,49 @@
+name: Nightjar
+options:
+  deploymentTarget:
+    iOS: '16.0'
+  createIntermediateGroups: true
+settings:
+  base:
+    PRODUCT_BUNDLE_IDENTIFIER: com.butterpollo.client
+    CLANG_ENABLE_OBJC_ARC: YES
+    CLANG_C_LANGUAGE_STANDARD: gnu11
+    CODE_SIGNING_ALLOWED: NO
+    ENABLE_BITCODE: NO
+    TARGETED_DEVICE_FAMILY: '1,2'
+    HEADER_SEARCH_PATHS:
+      - '$(SRCROOT)/build/opus/include/opus'
+    LIBRARY_SEARCH_PATHS:
+      - '$(SRCROOT)/../protocol/target/aarch64-apple-ios/release'
+      - '$(SRCROOT)/build/opus/lib'
+    OTHER_LDFLAGS:
+      - '-lnightjar_ios'
+      - '-lopus'
+      - '-lc++'
+      - '-lresolv'
+      - '-liconv'
+targets:
+  Nightjar:
+    type: application
+    platform: iOS
+    sources:
+      - path: Nightjar
+        excludes: [Info.plist]
+    settings:
+      base:
+        INFOPLIST_FILE: Nightjar/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+    dependencies:
+      - sdk: UIKit.framework
+      - sdk: AVFoundation.framework
+      - sdk: AudioToolbox.framework
+      - sdk: CoreMedia.framework
+      - sdk: CoreVideo.framework
+      - sdk: GameController.framework
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
+schemes:
+  Nightjar:
+    build:
+      targets:
+        Nightjar: all

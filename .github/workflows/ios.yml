@@ -1,0 +1,42 @@
+name: iOS IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [ios-port]
+    paths: ['ios/**', 'protocol/**', '.github/workflows/ios.yml']
+  pull_request:
+    paths: ['ios/**', 'protocol/**', '.github/workflows/ios.yml']
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install tools
+        run: |
+          brew install cmake xcodegen
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: 'protocol -> target'
+          key: ios
+      - name: Test bridge and packaging
+        run: |
+          cd protocol
+          cargo test --locked -p nightjar-ios
+          cd ..
+          python3 -m unittest discover -s ios/tests -v
+          clang -std=c11 -Wall -Wextra -Werror ios/tests/annexb.c -o "$RUNNER_TEMP/annexb-test"
+          "$RUNNER_TEMP/annexb-test"
+      - name: Build unsigned device IPA
+        run: bash ios/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nightjar-iOS-unsigned
+          path: ios/build/Nightjar-unsigned.ipa
+          if-no-files-found: error

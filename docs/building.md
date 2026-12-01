@@ -2,6 +2,8 @@
 
 [Nightjar docs](index.md) › [For developers](index.md#for-developers)
 
+The experimental iPhone/iPad port has a separate [iOS build, signing and testing guide](../ios/README.md). Its GitHub macOS workflow produces an unsigned arm64 IPA without requiring a local Mac; signing requires a certificate and matching provisioning profile.
+
 ## Install a published or development build
 
 This page covers the Android app and the release workflow. The desktop client for Windows, Linux and macOS has its own [install](../protocol/desktop/README.md#installing) and [build](../protocol/desktop/README.md#building) steps, with the Mac's [build and verification](../protocol/desktop/README.md#macos) in the same guide.

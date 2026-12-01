@@ -50,3 +50,7 @@ app/.externalNativeBuild/
 .cxx/
 # Python bytecode
 __pycache__/
+# iOS generated projects, dependencies and build products
+ios/build/
+ios/Nightjar.xcodeproj/
+ios/**/__pycache__/

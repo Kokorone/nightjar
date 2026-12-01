@@ -1,0 +1,18 @@
+[package]
+name = "nightjar-ios"
+description = "Native iOS C bridge for Nightjar's shared streaming engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+nightjar-core = { path = "../client" }
+serde_json = "1"
+
+[lints]
+workspace = true

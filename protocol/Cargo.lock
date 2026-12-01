@@ -1594,6 +1594,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nightjar-ios"
+version = "0.1.0"
+dependencies = [
+ "nightjar-core",
+ "serde_json",
+]
+
+[[package]]
 name = "nightjar-policy"
 version = "0.1.0"
 dependencies = [

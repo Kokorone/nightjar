@@ -23,6 +23,7 @@ All Rust is one Cargo workspace in `protocol/`.
 | `nightjar-desktop-media` | `protocol/desktop-media/` | SDL3, FFmpeg, Opus, Vulkan/D3D11/Metal video decode and presentation (`media.rs`, `stream/`, `vulkan_video`, `kms/`, `metal/`), gamepads, and USB forwarding. |
 | `nightjar-desktop` | `protocol/desktop/` | Thin Windows, Linux and macOS binary entry, SDL3+egui host (`gui.rs`), launcher/session loop (`app/`), worker threads (`hosts/`), and OS hooks. |
 | `nightjar-android` | `protocol/android/` | `libnightjar_core.so`, the JNI side of the Android app's Rust engine. |
+| `nightjar-ios` | `protocol/ios/` | Experimental C bridge to the shared engine; the native UIKit, H.264, Opus and GameController frontend is in `ios/Nightjar/`. See [iOS build and status](../ios/README.md). |
 | `rubylight-protocol-ffi` | `protocol/ffi/` | A C interface to `rubylight-protocol`. |
 | `nightjar-cli` | `protocol/cli/` | A headless client for tests. |
 
