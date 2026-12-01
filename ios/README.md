@@ -2,8 +2,9 @@
 
 This branch adds a native UIKit client around the existing `nightjar-core` Rust
 engine. It is an initial implementation, not an upstream release or a verified
-replacement for the Android/desktop clients. The app must pass the macOS workflow
-and device testing before it can be called usable.
+replacement for the Android/desktop clients. The macOS workflow has successfully
+built an arm64 device IPA. Streaming behavior still needs verification on a real
+iPhone or iPad; see the [build verification record](BUILD-VERIFICATION.md).
 
 This port lives on [Kokorone/nightjar, branch ios-port](https://github.com/Kokorone/nightjar/tree/ios-port).
 Use the [iOS IPA workflow](https://github.com/Kokorone/nightjar/actions/workflows/ios.yml)
@@ -95,8 +96,8 @@ clang -std=c11 -Wall -Wextra -Werror ios/tests/annexb.c -o /tmp/nightjar-annexb
 ```
 
 The workflow also builds the Rust library for `aarch64-apple-ios` and compiles the
-native application with Xcode. Inspect the first run's logs and fix any SDK or
-platform errors before distributing its artifact.
+native application with Xcode. Inspect a run's logs for SDK or platform errors
+before distributing its artifact.
 
 Device acceptance still required:
 

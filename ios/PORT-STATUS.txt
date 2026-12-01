@@ -3,8 +3,12 @@ Base commit: b931bf1ab20ea43812b6ba10ede2fb28bf12c339
 Branch: ios-port
 Fork: https://github.com/Kokorone/nightjar
 Build workflow: https://github.com/Kokorone/nightjar/actions/workflows/ios.yml
-Status: initial experimental source port; native iOS build and device test pending.
+Status: experimental source port; native iOS CI build passed; device test pending.
 Local checks: Rust compilation and Clippy passed; 4 bridge tests, 3 packaging
 tests and the C Annex B parser test passed. Project/workflow YAML and plist parsed.
-No signed or unsigned IPA has been produced in the Windows authoring environment.
-Consult the workflow for the current native iOS build result; device testing remains pending.
+Successful native build: https://github.com/Kokorone/nightjar/actions/runs/46578244350
+Binary source commit: 7f681946e8275e5d6f089af64942162d704ce50a
+Unsigned arm64 iPhoneOS IPA produced by Xcode on the GitHub macOS runner.
+IPA SHA-256: 6dc14f1f9deb7a9c1f8c48fc78ea5dbc91189297c4e2bd8f1d27c27e5edf61b3
+Minimum iOS: 16.0. SDK used: 18.5. No embedded provisioning profile or code signature.
+Device testing and signing with the user's certificate/profile remain pending.

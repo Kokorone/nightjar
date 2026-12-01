@@ -1,4 +1,4 @@
-> **Experimental iOS port:** This branch adds a native iPhone/iPad frontend and an unsigned IPA build workflow. Start with the [iOS build, signing and testing guide](ios/README.md). Local bridge tests pass; native Xcode compilation and device testing are still pending. The upstream platform features described below do not all apply to this initial iOS frontend.
+> **Experimental iOS port:** This branch adds a native iPhone/iPad frontend and an unsigned IPA build workflow. Start with the [iOS build, signing and testing guide](ios/README.md). The [macOS IPA build passed](https://github.com/Kokorone/nightjar/actions/runs/46578244350); signing and testing on an actual device remain necessary. The upstream platform features described below do not all apply to this initial iOS frontend.
 
 <p align="center">
   <img src="docs/assets/banner.png" width="800" alt="Nightjar: low-latency game streaming from your PC">
