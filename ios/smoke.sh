@@ -7,8 +7,21 @@ device="$(python3 -c 'import json; d=json.load(open("ios/build/simulator-devices
 xcrun simctl boot "$device" || true
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" ios/build/xcode-simulator/Build/Products/Release-iphonesimulator/Nightjar.app
-xcrun simctl launch "$device" com.butterpollo.client
-sleep 5
+xcrun simctl launch --stderr="$(pwd)/ios/build/ui-diagnostics.log" "$device" com.butterpollo.client --ui-diagnostics
+for _ in {1..30}; do
+  if grep -q 'frames=60 ' ios/build/ui-diagnostics.log; then break; fi
+  sleep 1
+done
 xcrun simctl spawn "$device" launchctl list | grep 'com.butterpollo.client'
+python3 - <<'PY'
+import re
+from pathlib import Path
+log = Path('ios/build/ui-diagnostics.log').read_text()
+print(log)
+samples = [tuple(map(int, s)) for s in re.findall(
+    r'NJUI_DIAGNOSTICS frames=(\d+) buffers=(\d+) growths=(\d+) cpu_ms=[\d.]+ requested_fps=(\d+) meshes=(\d+)', log)]
+assert any(frame >= 60 and buffers >= 6 and growths == 0 and fps >= 60 and meshes > 0
+           for frame, buffers, growths, fps, meshes in samples), 'no steady buffer reuse sample'
+PY
 xcrun simctl io "$device" screenshot ios/build/simulator-launcher.png
 xcrun simctl terminate "$device" com.butterpollo.client

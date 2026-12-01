@@ -48,5 +48,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Nightjar-iOS-simulator-preview
-          path: ios/build/simulator-launcher.png
+          path: |
+            ios/build/simulator-launcher.png
+            ios/build/ui-diagnostics.log
           if-no-files-found: error

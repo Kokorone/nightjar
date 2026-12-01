@@ -94,7 +94,12 @@ fn native_renderer_receives_fonts_meshes_and_valid_rotated_frames() {
         let value: Value =
             serde_json::from_slice(unsafe { CStr::from_ptr(raw) }.to_bytes()).unwrap();
         assert_eq!(value["ok"], true);
-        if i==0 {assert_eq!(value["value"]["keyboard"],false,"navigation focus must not summon the iOS software keyboard");}
+        if i == 0 {
+            assert_eq!(
+                value["value"]["keyboard"], false,
+                "navigation focus must not summon the iOS software keyboard"
+            );
+        }
         unsafe { crate::nj_string_free(raw) };
     }
     assert!(
@@ -127,4 +132,61 @@ fn apple_pad_uses_saved_original_mapping_and_player_settings() {
     assert_eq!(std::mem::size_of::<UiPadReport>(), 20);
     drop(s);
     let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
+fn settings_touch_scroll_stays_scrolled_between_gestures() {
+    for release in ["end", "cancel"] {
+        let (mut s, path) = shell();
+        s.launcher.open_settings_section("Video");
+        let mut tick = 0;
+        let frame = |s: &mut Shell, tick: &mut u32| {
+            let (mut output, _) = s.frame(430.0, 900.0, 3.0, f64::from(*tick) / 60.0);
+            output.textures_delta.clear();
+            *tick += 1;
+            s.launcher.scroll_offset()
+        };
+        // Like a prior tap on the Settings navigation item, establish a touch
+        // device before the scroll area registers its touch-drag hit target.
+        s.input(json!({"type":"pointer","x":0,"y":0,"phase":release,"down":false}));
+        for _ in 0..8 {
+            frame(&mut s, &mut tick);
+        }
+        let top = frame(&mut s, &mut tick);
+        s.input(json!({"type":"pointer","x":100,"y":820,"phase":"start","down":true}));
+        frame(&mut s, &mut tick);
+        let mut dragged = top;
+        for y in (200..800).rev().step_by(30) {
+            s.input(json!({"type":"pointer","x":100,"y":y,"phase":"move"}));
+            dragged = frame(&mut s, &mut tick);
+        }
+        s.input(json!({"type":"pointer","x":100,"y":200,"phase":release,"down":false}));
+        for _ in 0..60 {
+            frame(&mut s, &mut tick);
+        }
+        let settled = frame(&mut s, &mut tick);
+        assert!(
+            dragged > top + 100.0,
+            "touch drag must scroll the settings: {release}"
+        );
+        assert!(
+            settled > top + 100.0,
+            "settings must not snap back after release: {release}"
+        );
+        assert!(
+            !s.ctx.input(|i| i.pointer.has_pointer()),
+            "lifted touch must leave no mouse pointer"
+        );
+        // Placing the finger back near the bottom must not become a 620 pt drag.
+        s.input(json!({"type":"pointer","x":100,"y":820,"phase":"start","down":true}));
+        let next = frame(&mut s, &mut tick);
+        assert!(
+            (next - settled).abs() < 2.0,
+            "new touch must preserve offset: {settled} -> {next}"
+        );
+        s.input(json!({"type":"pointer","x":100,"y":820,"phase":release,"down":false}));
+        frame(&mut s, &mut tick);
+        drop(s);
+        let _ = std::fs::remove_dir_all(path);
+    }
 }

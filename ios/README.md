@@ -1,10 +1,19 @@
-# Nightjar iOS 0.2 — original launcher port
+# Nightjar iOS 0.2.1 — scrolling and rendering fixes
 
 This fork runs Nightjar's **original shared launcher and Control Center** on iPhone/iPad, using a native Metal renderer. It replaces the first IPA's UIKit PC/game tables. Home, library, PC pages, artwork, Figtree typography, Obsidian Ruby / Alabaster themes, translations, profiles, and settings come from the upstream Rust UI.
 
-[Download iOS 0.2](https://github.com/Kokorone/nightjar/releases/tag/ios-v0.2.0) · [Source branch](https://github.com/Kokorone/nightjar/tree/ios-port) · [Build/download](https://github.com/Kokorone/nightjar/actions/workflows/ios.yml) · [Feature parity](FEATURE-PARITY.md) · [Build verification](BUILD-VERIFICATION.md)
+[Download iOS 0.2.1](https://github.com/Kokorone/nightjar/releases/tag/ios-v0.2.1) · [Source branch](https://github.com/Kokorone/nightjar/tree/ios-port) · [Build/download](https://github.com/Kokorone/nightjar/actions/workflows/ios.yml) · [Feature parity](FEATURE-PARITY.md) · [Build verification](BUILD-VERIFICATION.md)
 
 This is a substantial experimental port, **not complete feature parity**. The matrix records implemented adapters and remaining work. The first IPA was reported signed and working by its user. That report does not validate the new codecs, audio, input, and UI in 0.2.
+
+## Changes in 0.2.1
+
+- Settings scrolling stays in place after lifting the finger and starting another swipe. Touch release/cancellation now clears the simulated pointer, so a new touch cannot become a large unintended drag.
+- The launcher and Control Center request the screen's refresh rate instead of being capped at 30 FPS. Actual FPS still depends on device load, power mode and system scheduling.
+- Metal reuses three sets of vertex/index buffers, growing them only when necessary. Meshes share packed uploads, and Rust reuses its vertex conversion storage. Layout/tessellation happens before acquiring the drawable.
+- The simulator check renders at least 60 frames and checks that GPU buffer allocations stop growing after warm-up. Its CPU timings are diagnostic samples from a simulator with a development Rust library, not phone performance measurements.
+
+**[Direct unsigned IPA](https://github.com/Kokorone/nightjar/releases/download/ios-v0.2.1/Nightjar-0.2.1-unsigned.ipa)** · **[ZIP download](https://github.com/Kokorone/nightjar/releases/download/ios-v0.2.1/Nightjar-iOS-0.2.1-download.zip)** (extract the IPA before signing).
 
 ## Interface previews
 
@@ -18,7 +27,7 @@ These are reproducible CPU renders of the original UI with upstream demo fixture
 
 ## Download and install without a Mac
 
-1. For the verified 0.2 build, download the IPA from [the iOS 0.2 release](https://github.com/Kokorone/nightjar/releases/tag/ios-v0.2.0). For a fresh build, open **Actions → iOS IPA** on this fork. Select the latest successful run for `ios-port` (or choose **Run workflow**).
+1. Download the IPA or ZIP from [the iOS 0.2.1 release](https://github.com/Kokorone/nightjar/releases/tag/ios-v0.2.1). For a fresh build, open **Actions → iOS IPA** on this fork. Select the latest successful run for `ios-port` (or choose **Run workflow**).
 2. Download **Nightjar-iOS-unsigned** from Artifacts and extract `Nightjar-unsigned.ipa`.
 3. Sign it with your existing enterprise signing tool, certificate, **and matching provisioning profile**. Install it using that tool.
 4. Keep the same bundle identifier and signing identity when upgrading to preserve the app's saved pairing/configuration. The repository uses `com.butterpollo.client`; a signing tool that rewrites it must do so consistently.

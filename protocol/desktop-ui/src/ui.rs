@@ -285,6 +285,8 @@ fn auto_zoom_now(ctx: &egui::Context) -> u32 {
 }
 
 impl Launcher {
+    /// Current page scroll offset, for native diagnostics and interaction regression checks.
+    pub fn scroll_offset(&self) -> f32 { self.page_scrolled }
     pub fn new(settings: Settings, profiles: Profiles, shortcuts: crate::shortcuts::Shortcuts, display: Display) -> Self {
         let more_settings = settings.settings_more_open;
         Self {

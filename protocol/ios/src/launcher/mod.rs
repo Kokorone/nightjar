@@ -36,6 +36,7 @@ pub struct Shell {
     tx: mpsc::Sender<hosts::Answer>,
     rx: mpsc::Receiver<hosts::Answer>,
     events: Vec<Event>,
+    vertex_scratch: Vec<ffi::UiVertex>,
     actions: Vec<Value>,
     pads: PadsView,
     last_poll: Instant,
@@ -161,6 +162,7 @@ impl Shell {
             tx,
             rx,
             events: Vec::new(),
+            vertex_scratch: Vec::new(),
             actions: vec![json!({"action":"discover"})],
             pads: PadsView::default(),
             last_poll: Instant::now() - Duration::from_secs(30),
@@ -282,6 +284,11 @@ impl Shell {
                         pos,
                         force: None,
                     });
+                    // A lifted finger is not a mouse parked at its last position. Keeping
+                    // it there makes the next touch's initial jump look like a drag.
+                    if matches!(phase, egui::TouchPhase::End | egui::TouchPhase::Cancel) {
+                        self.events.push(Event::PointerGone);
+                    }
                 }
             }
             "text" => self

@@ -106,23 +106,24 @@ pub unsafe extern "C" fn nj_ui_frame(
     let primitives = shell.ctx.tessellate(output.shapes, output.pixels_per_point);
     for primitive in primitives {
         if let egui::epaint::Primitive::Mesh(mesh) = primitive.primitive {
-            let vertices: Vec<_> = mesh
-                .vertices
-                .iter()
-                .map(|v| UiVertex {
+            // The callback consumes vertices synchronously. Keep capacity across
+            // meshes and frames instead of allocating once for every draw call.
+            shell.vertex_scratch.clear();
+            shell
+                .vertex_scratch
+                .extend(mesh.vertices.iter().map(|v| UiVertex {
                     x: v.pos.x * factor,
                     y: v.pos.y * factor,
                     u: v.uv.x,
                     v: v.uv.y,
                     color: v.color.to_array(),
-                })
-                .collect();
+                }));
             let c = primitive.clip_rect;
             (callbacks.mesh)(
                 callbacks.context,
                 texture_id(mesh.texture_id),
-                vertices.as_ptr(),
-                vertices.len(),
+                shell.vertex_scratch.as_ptr(),
+                shell.vertex_scratch.len(),
                 mesh.indices.as_ptr(),
                 mesh.indices.len(),
                 c.min.x * factor,

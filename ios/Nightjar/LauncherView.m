@@ -1,11 +1,32 @@
 #import "LauncherView.h"
 #import <QuartzCore/QuartzCore.h>
+#include <stdio.h>
+
+// Each slot is reused only after its command buffer has finished on the GPU.
+@interface NJUIBuffers : NSObject
+@property(nonatomic, strong) id<MTLBuffer> vertices;
+@property(nonatomic, strong) id<MTLBuffer> indices;
+@end
+@implementation NJUIBuffers
+@end
+
+typedef struct {
+  NSUInteger vertexOffset, indexOffset, indexCount;
+  float x, y, right, bottom;
+} NJUIDraw;
 
 @interface NJLauncherView () {
 @public
   id<MTLCommandQueue> _queue;
   id<MTLRenderPipelineState> _pipeline;
-  id<MTLRenderCommandEncoder> _encoder;
+  NSMutableData *_vertices, *_indices, *_draws;
+  NSMutableArray<id<MTLTexture>> *_drawTextures;
+  NSArray<NJUIBuffers *> *_buffers;
+  dispatch_semaphore_t _available;
+  NSUInteger _nextBuffer, _bufferAllocations;
+  BOOL _diagnostics;
+  NSUInteger _frameCount, _lastAllocations;
+  CFTimeInterval _cpuTime;
   NSMutableDictionary<NSNumber *, id<MTLTexture>> *_textures;
   id<MTLTexture> _white;
   NSMutableSet<UITouch *> *_fingers;
@@ -44,30 +65,15 @@ static void uiMesh(void *context, uint64_t key, const NjUiVertex *vertices,
                    size_t nv, const uint32_t *indices, size_t ni, float x,
                    float y, float right, float bottom) {
   NJLauncherView *v = (__bridge NJLauncherView *)context;
-  if (!nv || !ni || !v->_encoder)
+  if (!nv || !ni)
     return;
-  CGFloat scale = v.drawableSize.width / MAX(1, v.bounds.size.width);
-  NSUInteger sx = MAX(0, floor(x * scale)), sy = MAX(0, floor(y * scale));
-  NSUInteger ex = MIN(v.drawableSize.width, ceil(right * scale)),
-             ey = MIN(v.drawableSize.height, ceil(bottom * scale));
-  if (ex <= sx || ey <= sy)
-    return;
-  [v->_encoder setScissorRect:(MTLScissorRect){sx, sy, ex - sx, ey - sy}];
-  id<MTLBuffer> vb = [v.device newBufferWithBytes:vertices
-                                           length:nv * sizeof(NjUiVertex)
-                                          options:MTLResourceStorageModeShared];
-  id<MTLBuffer> ib = [v.device newBufferWithBytes:indices
-                                           length:ni * sizeof(uint32_t)
-                                          options:MTLResourceStorageModeShared];
-  float size[2] = {v.bounds.size.width, v.bounds.size.height};
-  [v->_encoder setVertexBuffer:vb offset:0 atIndex:0];
-  [v->_encoder setVertexBytes:size length:sizeof(size) atIndex:1];
-  [v->_encoder setFragmentTexture:v->_textures[@(key)] ?: v->_white atIndex:0];
-  [v->_encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle
-                          indexCount:ni
-                           indexType:MTLIndexTypeUInt32
-                         indexBuffer:ib
-                   indexBufferOffset:0];
+  NJUIDraw draw = {
+      v->_vertices.length, v->_indices.length, ni, x, y, right, bottom};
+  [v->_vertices appendBytes:vertices length:nv * sizeof(NjUiVertex)];
+  [v->_indices appendBytes:indices length:ni * sizeof(uint32_t)];
+  [v->_draws appendBytes:&draw length:sizeof(draw)];
+  // Retain through submission even if egui frees a texture after this callback.
+  [v->_drawTextures addObject:v->_textures[@(key)] ?: v->_white];
 }
 
 @implementation NJLauncherView
@@ -78,11 +84,19 @@ static void uiMesh(void *context, uint64_t key, const NjUiVertex *vertices,
     self.clearColor = MTLClearColorMake(0, 0, 0, 0);
     self.colorPixelFormat = MTLPixelFormatBGRA8Unorm;
     self.framebufferOnly = YES;
-    self.preferredFramesPerSecond = 30;
+    self.preferredFramesPerSecond = 60;
     self.delegate = self;
     self.multipleTouchEnabled = YES;
     _queue = [device newCommandQueue];
     _textures = [NSMutableDictionary dictionary];
+    _vertices = [NSMutableData data];
+    _indices = [NSMutableData data];
+    _draws = [NSMutableData data];
+    _drawTextures = [NSMutableArray array];
+    _buffers = @[ [NJUIBuffers new], [NJUIBuffers new], [NJUIBuffers new] ];
+    _available = dispatch_semaphore_create(_buffers.count);
+    _diagnostics = [NSProcessInfo.processInfo.arguments
+        containsObject:@"--ui-diagnostics"];
     _fingers = [NSMutableSet set];
     NSString *source =
         @"#include <metal_stdlib>\nusing namespace metal;\nstruct "
@@ -119,6 +133,26 @@ static void uiMesh(void *context, uint64_t key, const NjUiVertex *vertices,
   }
   return self;
 }
+- (void)didMoveToWindow {
+  [super didMoveToWindow];
+  // MTKView follows the display refresh; ProMotion is enabled in Info.plist.
+  if (self.window)
+    self.preferredFramesPerSecond =
+        MAX(1, self.window.screen.maximumFramesPerSecond);
+}
+- (id<MTLBuffer>)buffer:(id<MTLBuffer>)buffer capacity:(NSUInteger)bytes {
+  if (buffer.length >= bytes)
+    return buffer;
+  NSUInteger capacity = MAX((NSUInteger)65536, buffer.length);
+  while (capacity < bytes)
+    capacity *= 2;
+  id<MTLBuffer> grown =
+      [self.device newBufferWithLength:capacity
+                               options:MTLResourceStorageModeShared];
+  if (grown)
+    _bufferAllocations++;
+  return grown;
+}
 - (void)send:(NSDictionary *)value {
   if (!self.shell)
     return;
@@ -130,12 +164,12 @@ static void uiMesh(void *context, uint64_t key, const NjUiVertex *vertices,
   nj_ui_event(self.shell, json.UTF8String);
 }
 - (void)drawInMTKView:(MTKView *)view {
-  if (!self.shell || !self.currentDrawable || !self.currentRenderPassDescriptor)
+  if (!self.shell || !self.window ||
+      dispatch_semaphore_wait(_available, DISPATCH_TIME_NOW) != 0)
     return;
-  id<MTLCommandBuffer> buffer = [_queue commandBuffer];
-  _encoder = [buffer
-      renderCommandEncoderWithDescriptor:self.currentRenderPassDescriptor];
-  [_encoder setRenderPipelineState:_pipeline];
+  CFTimeInterval started = _diagnostics ? CACurrentMediaTime() : 0;
+  _vertices.length = _indices.length = _draws.length = 0;
+  [_drawTextures removeAllObjects];
   NjUiCallbacks callbacks = {(__bridge void *)self, uiTexture, uiFreeTexture,
                              uiMesh};
   char *raw =
@@ -147,10 +181,76 @@ static void uiMesh(void *context, uint64_t key, const NjUiVertex *vertices,
                  options:0
                    error:nil];
   nj_string_free(raw);
-  [_encoder endEncoding];
-  _encoder = nil;
-  [buffer presentDrawable:self.currentDrawable];
-  [buffer commit];
+  NJUIBuffers *slot = _buffers[_nextBuffer];
+  slot.vertices = [self buffer:slot.vertices capacity:_vertices.length];
+  slot.indices = [self buffer:slot.indices capacity:_indices.length];
+  BOOL uploaded = (!_vertices.length || slot.vertices) &&
+                  (!_indices.length || slot.indices);
+  if (uploaded) {
+    if (_vertices.length)
+      memcpy(slot.vertices.contents, _vertices.bytes, _vertices.length);
+    if (_indices.length)
+      memcpy(slot.indices.contents, _indices.bytes, _indices.length);
+  }
+  // Do CPU layout/tessellation before acquiring a scarce drawable.
+  MTLRenderPassDescriptor *pass =
+      uploaded ? self.currentRenderPassDescriptor : nil;
+  id<CAMetalDrawable> drawable = pass ? self.currentDrawable : nil;
+  id<MTLCommandBuffer> buffer = drawable ? [_queue commandBuffer] : nil;
+  id<MTLRenderCommandEncoder> encoder =
+      [buffer renderCommandEncoderWithDescriptor:pass];
+  if (encoder) {
+    [encoder setRenderPipelineState:_pipeline];
+    float size[2] = {self.bounds.size.width, self.bounds.size.height};
+    [encoder setVertexBytes:size length:sizeof(size) atIndex:1];
+    CGFloat scale = self.drawableSize.width / MAX(1, self.bounds.size.width);
+    const NJUIDraw *draws = _draws.bytes;
+    for (NSUInteger i = 0; i < _drawTextures.count; i++) {
+      NJUIDraw d = draws[i];
+      NSUInteger sx = MAX(0, MIN(self.drawableSize.width, floor(d.x * scale)));
+      NSUInteger sy = MAX(0, MIN(self.drawableSize.height, floor(d.y * scale)));
+      NSUInteger ex =
+          MAX(0, MIN(self.drawableSize.width, ceil(d.right * scale)));
+      NSUInteger ey =
+          MAX(0, MIN(self.drawableSize.height, ceil(d.bottom * scale)));
+      if (ex <= sx || ey <= sy)
+        continue;
+      [encoder setScissorRect:(MTLScissorRect){sx, sy, ex - sx, ey - sy}];
+      [encoder setVertexBuffer:slot.vertices offset:d.vertexOffset atIndex:0];
+      [encoder setFragmentTexture:_drawTextures[i] atIndex:0];
+      [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                          indexCount:d.indexCount
+                           indexType:MTLIndexTypeUInt32
+                         indexBuffer:slot.indices
+                   indexBufferOffset:d.indexOffset];
+    }
+    [encoder endEncoding];
+    dispatch_semaphore_t available = _available;
+    [buffer addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+      dispatch_semaphore_signal(available);
+    }];
+    [buffer presentDrawable:drawable];
+    [buffer commit];
+    _nextBuffer = (_nextBuffer + 1) % _buffers.count;
+    if (_diagnostics) {
+      _frameCount++;
+      _cpuTime += CACurrentMediaTime() - started;
+      if (_frameCount % 30 == 0) {
+        fprintf(stderr,
+                "NJUI_DIAGNOSTICS frames=%lu buffers=%lu growths=%lu "
+                "cpu_ms=%.2f requested_fps=%ld meshes=%lu\n",
+                (unsigned long)_frameCount, (unsigned long)_bufferAllocations,
+                (unsigned long)(_bufferAllocations - _lastAllocations),
+                _cpuTime * 1000 / 30, (long)self.preferredFramesPerSecond,
+                (unsigned long)_drawTextures.count);
+        fflush(stderr);
+        _lastAllocations = _bufferAllocations;
+        _cpuTime = 0;
+      }
+    }
+  } else {
+    dispatch_semaphore_signal(_available);
+  }
   if (self.actions)
     self.actions(reply[@"value"] ?: @{});
   BOOL keyboard = [reply[@"value"][@"keyboard"] boolValue];
