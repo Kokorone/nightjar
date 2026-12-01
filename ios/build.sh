@@ -43,6 +43,7 @@ xcodebuild -project ios/Nightjar.xcodeproj -scheme Nightjar -configuration Relea
 app="ios/build/xcode-$mode/Build/Products/Release-$suffix/Nightjar.app"
 cp LICENSE.txt "$app/Nightjar-LICENSE.txt"
 cp ios/build/opus-src/COPYING "$app/Opus-LICENSE.txt"
+cp protocol/desktop/assets/Figtree-OFL.txt "$app/Figtree-OFL.txt"
 if [[ "$mode" == device ]]; then
   python3 ios/package.py "$app" ios/build/Nightjar-unsigned.ipa
   echo "IPA: $root/ios/build/Nightjar-unsigned.ipa"

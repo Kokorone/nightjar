@@ -273,7 +273,8 @@ impl Launcher {
         let debug = self.settings_view.section == en("Debug") || self.settings_view.searching()
             || debug_listed(&self.settings, layered.then_some(&self.edit_overrides));
         let sections: Vec<&'static str> = SETTINGS_SECTIONS.into_iter()
-            .filter(|s| !(layered && (*s == "App" || *s == "Recommended")) && (debug || *s != en("Debug"))).collect();
+            .filter(|s| !(layered && (*s == "App" || *s == "Recommended")) && (debug || *s != en("Debug"))
+                && (*s!=en("Recommended") || crate::platform_hooks::supported_setting("simple_smoothness"))).collect();
         // The main settings keep their own section: a PC's, game's or profile's settings, which share
         // the view and open on Video, would otherwise leave it there with the list unfolded.
         if layered {

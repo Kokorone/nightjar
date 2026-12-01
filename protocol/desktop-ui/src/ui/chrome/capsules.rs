@@ -168,18 +168,18 @@ impl Launcher {
         let feel = glass::feel(&ctx, &response, 1.0, 1.0);
         hover_lift(ui, rect, r, feel);
         let icon = Rect::from_min_size(
-            pos2(rect.left() + 16.0, rect.center().y - 9.5),
+            pos2(if rect.width()<100.0 {rect.center().x-9.5}else{rect.left()+16.0}, rect.center().y - 9.5),
             Vec2::splat(19.0),
         );
         icons::paint(ui.painter(), Icon::Plus, icon, *ON_SURFACE);
-        paint_text(
+        if rect.width()>=100.0 {paint_text(
             ui,
             icon.right() + 8.0,
             rect.center().y,
             tr("Add PC"),
             semibold(TAB_FONT),
             *ON_SURFACE,
-        );
+        );}
         focus_ring(ui, rect, &response, r as u8);
         self.focus_chrome(&response, "top-add-pc");
         if response.clicked() {

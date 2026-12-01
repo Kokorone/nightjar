@@ -4,6 +4,7 @@ use nightjar_desktop_ui::ui::{Dialog, Screen};
 impl Shell {
     pub(super) fn command(&mut self, c: Command) {
         match c {
+            Command::ControlAction{host,app}=>self.control_action(host,app),
             Command::AddHost(address)=>{
                 match nightjar_desktop_ui::hosts_model::parse_entry(&address) {
                     Ok(nightjar_desktop_ui::hosts_model::Entry::Address(host,port))=>self.add_host(host.clone(),port.unwrap_or(47989),host),

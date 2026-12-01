@@ -196,9 +196,13 @@ impl Shell {
                             ))
                         }
                         session_ui::Outcome::HostMenu => {
-                            self.actions.push(json!({
-                                "action":"host_menu"}
-                            ));
+                            if let Some(id) = self.current_host {
+                                self.task(id, |c| {
+                                    c.couch_menu(true)
+                                        .map(|_| String::new())
+                                        .map_err(|e| e.to_string())
+                                });
+                            }
                             self.menu_open = false;
                         }
                         _ => {}
@@ -259,6 +263,20 @@ impl Shell {
                         "action":"mute","value":self.launcher.settings.mute_audio}
                     ));
                     let _ = self.store.save_settings(&self.launcher.settings);
+                }
+                if tab == center::DrawerTab::ControlsPc
+                    && self.has(Feature::QuickSuspend)
+                    && menu_style::action(ui, Icon::Play, "Resume suspended game", None).clicked()
+                    && let Some(host) = self.current_host
+                {
+                    self.task(host, |c| {
+                        c.resume_game()
+                            .map(|s| {
+                                s.message
+                                    .unwrap_or_else(|| format!("Game state: {:?}", s.state))
+                            })
+                            .map_err(|e| e.to_string())
+                    });
                 }
             },
             |ui| {

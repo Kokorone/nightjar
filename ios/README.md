@@ -1,124 +1,65 @@
-# Nightjar for iOS — experimental port
+# Nightjar iOS 0.2 — original launcher port
 
-This branch adds a native UIKit client around the existing `nightjar-core` Rust
-engine. It is an initial implementation, not an upstream release or a verified
-replacement for the Android/desktop clients. The macOS workflow has successfully
-built an arm64 device IPA. Streaming behavior still needs verification on a real
-iPhone or iPad; see the [build verification record](BUILD-VERIFICATION.md).
+This fork runs Nightjar's **original shared launcher and Control Center** on iPhone/iPad, using a native Metal renderer. It replaces the first IPA's UIKit PC/game tables. Home, library, PC pages, artwork, Figtree typography, Obsidian Ruby / Alabaster themes, translations, profiles, and settings come from the upstream Rust UI.
 
-This port lives on [Kokorone/nightjar, branch ios-port](https://github.com/Kokorone/nightjar/tree/ios-port).
-Use the [iOS IPA workflow](https://github.com/Kokorone/nightjar/actions/workflows/ios.yml)
-to build it and inspect the latest build result. The source and documentation are
-published together; signing credentials are not part of the repository.
+[Source branch](https://github.com/Kokorone/nightjar/tree/ios-port) · [Build/download](https://github.com/Kokorone/nightjar/actions/workflows/ios.yml) · [Feature parity](FEATURE-PARITY.md) · [Build verification](BUILD-VERIFICATION.md)
 
-## Current scope
+This is a substantial experimental port, **not complete feature parity**. The matrix records implemented adapters and remaining work. The first IPA was reported signed and working by its user. That report does not validate the new codecs, audio, input, and UI in 0.2.
 
-- Manual PC address and configurable HTTP port.
-- Existing Nightjar PIN pairing, persistent client identity and pinned host TLS.
-- Host application list; launch a game or resume that same running game.
-- H.264, 1920×1080 at 60 fps, 20 Mbps; native sample-buffer video playback.
-- Stereo Opus through libopus and RemoteIO, including packet loss concealment.
-- One physical controller through Apple's GameController framework.
-- Touch trackpad, one-finger left click and two-finger right click.
-- Disconnect/cancel and stop when entering the background or losing audio.
+## Download and install without a Mac
 
-The stream engine still performs Nightjar's transport, decryption, FEC and input.
-This initial native frontend does not expose the full settings/policy UI. It does
-not implement automatic PC discovery, touch gamepad overlays, HDR, HEVC/AV1,
-PyroWave, microphone, controller rumble, clipboard, USB forwarding or the full
-Control Center. It refuses to replace a different running game.
+1. Open **Actions → iOS IPA** on this fork. Select the latest successful run for `ios-port` (or choose **Run workflow**).
+2. Download **Nightjar-iOS-unsigned** from Artifacts and extract `Nightjar-unsigned.ipa`.
+3. Sign it with your existing enterprise signing tool, certificate, **and matching provisioning profile**. Install it using that tool.
+4. Keep the same bundle identifier and signing identity when upgrading to preserve the app's saved pairing/configuration. The repository uses `com.butterpollo.client`; a signing tool that rewrites it must do so consistently.
+5. Allow Local Network access. Enable microphone permission only if you want to send voice to the PC.
 
-## Build an IPA without owning a Mac
+The workflow builds on GitHub's Mac runner; your computer needs no Xcode. Signing remains local to your signing tool. No certificate, private key, profile, password, or signing service is committed or sent to Actions.
 
-1. Fork [RamazanKara/nightjar](https://github.com/RamazanKara/nightjar/fork).
-2. Push this `ios-port` branch to your fork. If you received a patch, apply it to
-   the exact base listed in `PORT-STATUS.txt`, then commit the changes.
-3. In the fork's **Actions** tab, enable workflows if GitHub requests it.
-4. Select **iOS IPA**, choose `ios-port`, and select **Run workflow**.
-5. A successful run provides **Nightjar-iOS-unsigned** under Artifacts. Download
-   and extract the artifact ZIP to get `Nightjar-unsigned.ipa`.
-6. Sign that IPA using your existing iOS signing tool, your enterprise certificate
-   **and its matching provisioning profile**, then install it on your device.
+The code is compiled ahead of time and does not require JIT. No private/JIT entitlements are added. Use the same signing setup that worked with the first IPA.
 
-The workflow uses GitHub's macOS runner and Xcode. It never needs a certificate,
-private key or provisioning profile, and does not upload signing credentials.
-The default bundle identifier stays `com.butterpollo.client`, as required by the
-repository's agent instructions. Your provisioning profile must permit it; if it
-does not, the signing tool must consistently rewrite and sign the bundle ID.
+## Using this build
 
-For a patch download, run these commands in PowerShell after creating your fork
-(replace `YOUR-ACCOUNT` and the patch path):
+- **PCs:** Bonjour discovers hosts advertising `_nvstream._tcp`; Add PC also accepts a hostname/IP, optional port, or a confirmed pairing link. Enter the generated PIN on the PC, or use OTP pairing where offered. Pairing identity and host certificate pins from the first IPA are reused.
+- **Home/library:** Original merged library, Continue, favorites, hidden games, store filters, collections and game/PC pages. Host-supplied cover art is cached; original ambient color washes are baked on background workers.
+- **Settings/profiles:** Set resolution, refresh rate/FPS, bitrate, H.264/HEVC/AV1, HDR/10-bit SDR, audio layout, microphone, scaling, controller mappings/dead zones, language and appearance. Per-PC, per-game and manual profile settings are persisted. Unimplemented media settings are omitted.
+- **Streaming:** The `•••` button opens the original Control Center. Start+Back on a controller also opens it; bumpers change its tabs. Disconnect leaves the game running, unless you explicitly enabled Quit on leave for it. Quit game asks before closing the PC game.
+- **Input:** Physical controllers and Apple's on-screen controller, touch trackpad, tap clicks, two-finger scrolling, absolute pointer mode, physical keyboard/mouse, and portable keyboard shortcuts. Controller Studio stores mappings used by the native input bridge. Some advanced controller features remain unported.
+- **Files:** On a host offering Files/shared folders, use its original PC page. iOS's document picker selects uploads. Downloads appear in **Files → On My iPhone/iPad → Nightjar → Downloads**. Files transfer workers provide progress/cancel/retry.
+- **Host extras:** Original Session and graphics and Party Audio panels; cooperative sessions, neural rendering and shared folders from PC/game pages. Host permissions and capabilities determine availability. Power actions use upstream confirmation/token flows.
 
-```powershell
-git clone https://github.com/YOUR-ACCOUNT/nightjar.git nightjar-ios
-cd nightjar-ios
-git switch -c ios-port b931bf1ab20ea43812b6ba10ede2fb28bf12c339
-git apply --check C:\Downloads\nightjar-ios-port.patch
-git apply C:\Downloads\nightjar-ios-port.patch
-git add .github/workflows/ios.yml .gitignore docs/code-map.md ios protocol
-git commit -m "Add experimental native iOS client and IPA workflow"
-git push -u origin ios-port
-```
+H.264 is the baseline. HEVC/AV1 are advertised only when VideoToolbox reports hardware decode support. The host must offer the selected format. HDR presentation, surround routes/downmix, microphone and controller haptics require device testing. Change codec/resolution/HDR/audio-layout settings before reconnecting. Microphone must be enabled before starting to negotiate its channel.
 
-An unsigned IPA cannot be installed until signed. A successful compile alone does
-not prove pairing, decoding, input or performance on an actual iPhone. The stated
-target is the user's iPhone 18 Pro Max / iOS 27.2.1; this combination has not been
-independently confirmed or tested. The deployment target is iOS 16, and the build
-uses the Xcode SDK installed on the runner rather than claiming SDK 27 support.
+## Build and checks
 
-JIT is not required by this implementation: Rust, Objective-C and libopus are
-compiled ahead of time and iOS handles H.264 decoding. No JIT or private
-entitlements are added. A certificate's advertised “JIT enabled” or “PPQless”
-status is not a guarantee of installation or execution, and neither capability
-is assumed by the app. Do not put signing keys or passwords into the repository.
-
-## Local macOS build
-
-Install Xcode (including its iOS platform), Rust stable, CMake and XcodeGen, then:
+On macOS, install Xcode with its iOS platform, Rust stable, CMake and XcodeGen:
 
 ```sh
-bash ios/build.sh
+bash ios/build.sh              # unsigned arm64 device IPA
+bash ios/smoke.sh              # simulator build, launch, process check and screenshot
+cd protocol
+cargo test --locked -p nightjar-ios
+cargo test --locked -p nightjar-core video::apple::tests
+cargo clippy --locked -p nightjar-ios --all-targets -- -D warnings
+cd ..
+python3 -m unittest discover -s ios/tests -v
+clang -std=c11 -Wall -Wextra -Werror ios/tests/annexb.c -o /tmp/annexb && /tmp/annexb
+clang -std=c11 -Wall -Wextra -Werror ios/tests/keyboard.c -o /tmp/keyboard && /tmp/keyboard
 ```
 
-Output: `ios/build/Nightjar-unsigned.ipa`. The build uses only the Rust engine and
-the pinned libopus dependency; no SDL, desktop FFmpeg or Android SDK is needed.
+The deployment target is iOS 16. Xcode uses the runner's installed SDK. The requested device is an iPhone 18 Pro Max running iOS 27.2.1; a CI build or simulator launch does not verify that physical combination.
 
-## Checks and device acceptance
+Optional reproducible UI previews use upstream demo fixtures **only in a separate capture executable**:
 
 ```sh
 cd protocol
-cargo check --locked -p nightjar-ios
-cargo test --locked -p nightjar-ios
-cd ..
-python3 -m unittest discover -s ios/tests -v
-clang -std=c11 -Wall -Wextra -Werror ios/tests/annexb.c -o /tmp/nightjar-annexb
-/tmp/nightjar-annexb
+cargo run --locked -p nightjar-ios --features ui-capture --bin capture-ios-ui -- /tmp/nightjar-previews
 ```
 
-The workflow also builds the Rust library for `aarch64-apple-ios` and compiles the
-native application with Xcode. Inspect a run's logs for SDK or platform errors
-before distributing its artifact.
+The device IPA is built without `ui-capture`; no fake PCs/games are installed. Preview PNGs illustrate layout, not a tested live stream.
 
-Device acceptance still required:
+## Architecture and acceptance
 
-- Sign/install, first launch, allow Local Network access.
-- Pair with the PC, restart the app and confirm the saved identity still works.
-- Confirm the host certificate remains pinned and that a changed certificate is
-  refused rather than silently trusted.
-- Stream a game with video and audio for at least ten minutes; check lip sync,
-  responsiveness, controller mapping, touch clicks and thermal behavior.
-- Cancel pairing and startup; disconnect and reconnect; repeat after Wi-Fi loss.
-- Lock/background the phone and interrupt audio; verify the stream stops cleanly.
-- Verify resume of the selected running game and refusal to stop a different one.
+See [architecture](ARCHITECTURE.md), [feature matrix](FEATURE-PARITY.md), and [device acceptance](DEVICE-TESTING.md). The C ABI specifies pointer ownership and thread rules in `ios/Nightjar/Bridge.h`. The shell serializes engine operations, runs host panels/transfers separately, and keeps audio rendering allocation-free through a bounded ring.
 
-## Code and license
-
-`protocol/ios/` contains the C bridge and `ios/Nightjar/` contains the UIKit,
-video/audio and device input frontend. `Bridge.h` defines ownership/thread rules.
-The app serializes blocking host requests on one worker queue. Engine callbacks
-consume borrowed data synchronously; stop joins engine threads before disposing
-the media backend. A bounded SPSC audio ring keeps work off the real-time thread.
-
-Nightjar is GPL-3.0-only; keep `LICENSE.txt` and the corresponding source with any
-distribution. libopus is BSD-licensed; its license and notices are included in
-the app bundle by `build.sh`.
+Nightjar is GPL-3.0-only. Preserve `LICENSE.txt` and corresponding source when distributing. The app bundles Nightjar, Opus and Figtree notices. Original desktop/Android features described in the root README apply to iOS only as recorded in the matrix.

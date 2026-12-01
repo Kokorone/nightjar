@@ -155,6 +155,11 @@ pub fn execute(b: &NjBridge, r: Value) -> Result<Value, String> {
         return Ok(json!({}));
     }
     if op == "quit" {
+        if let Some(id) = r["id"].as_i64()
+            && info.current_game != id as i32
+        {
+            return Err("The running game changed. Refresh before quitting it.".into());
+        }
         return client.cancel().map(|v| json!(v)).map_err(|e| e.to_string());
     }
     if op == "host" {

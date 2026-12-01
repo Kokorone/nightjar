@@ -41,6 +41,7 @@
 @property(nonatomic) uint64_t lastFrames;
 @property(nonatomic) CFTimeInterval lastStatsTime;
 @property(nonatomic) CFTimeInterval touchTime;
+@property(nonatomic) CGFloat touchDistance;
 @property(nonatomic) uint64_t uploadHost;
 @property(nonatomic, strong)
     NSMutableDictionary<NSNumber *, CHHapticEngine *> *hapticEngines;
@@ -296,6 +297,14 @@ static void engineEvent(void *c, const char *text) {
   }];
 }
 - (void)actions:(NSDictionary *)frame {
+  if ([frame[@"menu"] boolValue] && !self.menuOpen) {
+    NSUInteger count = MIN(16, GCController.controllers.count);
+    uint16_t mask = count >= 16 ? 0xffff : (1 << count) - 1;
+    for (NSUInteger i = 0; i < count; i++)
+      nj_controller(self.bridge, i, mask, 0, 0, 0, 0, 0, 0, 0);
+    nj_button(self.bridge, 1, false);
+    nj_button(self.bridge, 3, false);
+  }
   self.menuOpen = [frame[@"menu"] boolValue];
   if ([frame[@"copy"] isKindOfClass:NSString.class])
     UIPasteboard.generalPasteboard.string = frame[@"copy"];
@@ -451,12 +460,36 @@ static void engineEvent(void *c, const char *text) {
   if (!self.running || self.menuOpen)
     return NO;
   NSString *phase = v[@"phase"];
-  if ([phase isEqual:@"start"])
+  if ([phase isEqual:@"start"]) {
     self.touchTime = CACurrentMediaTime();
-  if ([phase isEqual:@"move"])
-    nj_mouse(self.bridge, [v[@"dx"] doubleValue] * 2,
-             [v[@"dy"] doubleValue] * 2);
-  if ([phase isEqual:@"end"] && CACurrentMediaTime() - self.touchTime < 0.3) {
+    self.touchDistance = 0;
+  }
+  BOOL absolute =
+      [self.launchPlan[@"settings"][@"mouse_mode"] isEqual:@"Absolute"];
+  if (absolute && ![phase isEqual:@"cancel"]) {
+    CGFloat width = MAX(1, self.launcher.bounds.size.width),
+            height = MAX(1, self.launcher.bounds.size.height);
+    [self input:@{
+      @"kind" : @"position",
+      @"x" : @((int)([v[@"x"] doubleValue] / width * 32767)),
+      @"y" : @((int)([v[@"y"] doubleValue] / height * 32767)),
+      @"width" : @32767,
+      @"height" : @32767
+    }];
+  }
+  if ([phase isEqual:@"move"]) {
+    double dx = [v[@"dx"] doubleValue], dy = [v[@"dy"] doubleValue];
+    self.touchDistance += hypot(dx, dy);
+    if ([v[@"count"] integerValue] > 1)
+      [self input:@{@"kind" : @"scroll", @"delta" : @((int)(-dy * 12))}];
+    else if (!absolute) {
+      double speed =
+          [self.launchPlan[@"settings"][@"mouse_speed"] doubleValue] / 100.0;
+      nj_mouse(self.bridge, dx * speed, dy * speed);
+    }
+  }
+  if ([phase isEqual:@"end"] && self.touchDistance < 10 &&
+      CACurrentMediaTime() - self.touchTime < 0.3) {
     uint8_t b = [v[@"count"] integerValue] > 1 ? 3 : 1;
     nj_button(self.bridge, b, true);
     nj_button(self.bridge, b, false);
@@ -465,7 +498,13 @@ static void engineEvent(void *c, const char *text) {
 }
 - (void)disconnect {
   self.userStopped = YES;
-  [self stopThen:nil];
+  NSDictionary *plan = self.launchPlan;
+  BOOL quit = self.running && [plan[@"quit_on_leave"] boolValue];
+  [self stopThen:^{
+    if (quit)
+      [self hostRequest:@{@"op" : @"quit", @"id" : plan[@"id"]}
+                  title:@"Quit on leave"];
+  }];
 }
 - (void)stopThen:(void (^)(void))then {
   if (self.stopping)
@@ -474,6 +513,9 @@ static void engineEvent(void *c, const char *text) {
   atomic_store(&_cancelRequested, true);
   nj_cancel(self.bridge);
   [self.media setMicrophoneEnabled:NO];
+  for (id<CHHapticPatternPlayer> player in self.hapticPlayers.allValues)
+    [player stopAtTime:0 error:nil];
+  [self.hapticPlayers removeAllObjects];
   dispatch_async(self.worker, ^{
     [self request:@{@"op" : @"stop"}];
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -623,9 +665,20 @@ static void engineEvent(void *c, const char *text) {
                              style:UIAlertActionStyleDestructive
                            handler:^(UIAlertAction *action) {
                              dispatch_async(self.worker, ^{
-                               [self request:@{@"op" : @"quit"}];
+                               NSDictionary *reply = [self request:@{
+                                 @"op" : @"quit",
+                                 @"id" : self.launchPlan[@"id"]
+                               }];
                                dispatch_async(dispatch_get_main_queue(), ^{
-                                 [self disconnect];
+                                 if ([reply[@"ok"] boolValue] &&
+                                     [reply[@"value"] boolValue]) {
+                                   self.userStopped = YES;
+                                   [self stopThen:nil];
+                                 } else
+                                   [self message:@"Could not quit game"
+                                            body:reply[@"error"]
+                                                     ?: @"The PC refused the "
+                                                        @"request."];
                                });
                              });
                            }]];
@@ -890,13 +943,13 @@ static void engineEvent(void *c, const char *text) {
     m.mouseInput.leftButton.pressedChangedHandler =
         ^(GCControllerButtonInput *b, float v, BOOL down) {
           NJRootController *s = weak;
-          if (s.running)
+          if (s.running && !s.menuOpen)
             nj_button(s.bridge, 1, down);
         };
     m.mouseInput.rightButton.pressedChangedHandler =
         ^(GCControllerButtonInput *b, float v, BOOL down) {
           NJRootController *s = weak;
-          if (s.running)
+          if (s.running && !s.menuOpen)
             nj_button(s.bridge, 3, down);
         };
     m.mouseInput.scroll.valueChangedHandler =

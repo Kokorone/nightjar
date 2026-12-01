@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [ios-port]
-    paths: ['ios/**', 'protocol/**', '.github/workflows/ios.yml']
+    paths: ['ios/Nightjar/**', 'ios/build.sh', 'ios/smoke.sh', 'ios/project.yml', 'ios/package.py', 'ios/tests/**', 'protocol/**', '.github/workflows/ios.yml']
   pull_request:
     paths: ['ios/**', 'protocol/**', '.github/workflows/ios.yml']
 permissions:

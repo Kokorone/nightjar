@@ -8,6 +8,8 @@
   id<MTLRenderCommandEncoder> _encoder;
   NSMutableDictionary<NSNumber *, id<MTLTexture>> *_textures;
   id<MTLTexture> _white;
+  NSMutableSet<UITouch *> *_fingers;
+  NSUInteger _gestureFingers;
 }
 @end
 
@@ -81,6 +83,7 @@ static void uiMesh(void *context, uint64_t key, const NjUiVertex *vertices,
     self.multipleTouchEnabled = YES;
     _queue = [device newCommandQueue];
     _textures = [NSMutableDictionary dictionary];
+    _fingers = [NSMutableSet set];
     NSString *source =
         @"#include <metal_stdlib>\nusing namespace metal;\nstruct "
         @"V{packed_float2 p;packed_float2 uv;uchar4 c;};struct O{float4 "
@@ -165,22 +168,36 @@ static void uiMesh(void *context, uint64_t key, const NjUiVertex *vertices,
   return YES;
 }
 - (void)insertText:(NSString *)text {
+  if ([text isEqual:@"\n"]) {
+    [self send:@{@"type" : @"key", @"key" : @"enter"}];
+    return;
+  }
   [self send:@{@"type" : @"text", @"text" : text}];
 }
 - (void)deleteBackward {
   [self send:@{@"type" : @"key", @"key" : @"backspace"}];
 }
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+  if (!_fingers.count)
+    _gestureFingers = 0;
+  [_fingers unionSet:touches];
+  _gestureFingers = MAX(_gestureFingers, _fingers.count);
   [self touch:touches phase:@"start" down:@YES];
 }
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
   [self touch:touches phase:@"move" down:nil];
 }
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+  [_fingers minusSet:touches];
+  if (_fingers.count)
+    return;
   [self touch:touches phase:@"end" down:@NO];
 }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches
                withEvent:(UIEvent *)event {
+  [_fingers minusSet:touches];
+  if (_fingers.count)
+    return;
   [self touch:touches phase:@"cancel" down:@NO];
 }
 - (void)touch:(NSSet<UITouch *> *)touches
@@ -196,7 +213,7 @@ static void uiMesh(void *context, uint64_t key, const NjUiVertex *vertices,
     @"dx" : @(p.x - previous.x),
     @"dy" : @(p.y - previous.y),
     @"phase" : phase,
-    @"count" : @(touches.count)
+    @"count" : @(_gestureFingers)
   } mutableCopy];
   if (down)
     value[@"down"] = down;

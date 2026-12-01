@@ -213,7 +213,7 @@ impl Launcher {
                     return brand;
                 }
                 if self.screen == Screen::Hosts {
-                    let add_w = add_pc_width(ui);
+                    let add_w = if screen.width()<600.0 {BAR_H}else{add_pc_width(ui)};
                     self.nav_capsule(ui, x, bar.right() - add_w - CAPSULE_GAP, bar, sense, commands);
                     let add = Rect::from_min_max(
                         pos2(bar.right() - add_w, bar.top()),
@@ -223,6 +223,14 @@ impl Launcher {
                     return brand;
                 }
                 // The right end: the PC capsule, then the search field left of it.
+                // A phone reaches the PC picker through PCs; keep every navigation icon tappable.
+                if screen.width()<600.0 {
+                    x=self.nav_capsule(ui,x,bar.right()-BAR_H-CAPSULE_GAP,bar,sense,commands);
+                    let width=if self.search_open {SEARCH_W.min((bar.right()-x-CAPSULE_GAP).max(BAR_H))}else{BAR_H};
+                    let search=Rect::from_min_size(pos2(bar.right()-width,bar.top()),vec2(width,BAR_H));
+                    self.search_capsule(ui,search,true,sense);
+                    return brand;
+                }
                 let pc_w = self.pc_capsule_width(ui, view);
                 let nav_ends_by = bar.right() - pc_w - BAR_H - 2.0 * CAPSULE_GAP;
                 x = self.nav_capsule(ui, x, nav_ends_by, bar, sense, commands);

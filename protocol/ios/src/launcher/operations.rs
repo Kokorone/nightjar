@@ -3,6 +3,39 @@ use nightjar_core::{hosts::power, http::PcPower};
 use nightjar_desktop_ui::hosts_model::{Handed, PcPowerStep, SleepStep};
 
 impl Shell {
+    pub(super) fn control_action(&mut self, id: u64, app: i32) {
+        let expected = self.hosts.get(id).and_then(|h| {
+            if let nightjar_desktop_ui::hosts_model::Apps::Loaded(apps) = &h.apps {
+                apps.iter()
+                    .find(|a| a.id == app && a.is_control_action())
+                    .cloned()
+            } else {
+                None
+            }
+        });
+        let Some(expected) = expected else {
+            return;
+        };
+        self.task(id, move |c| {
+            let info = c.server_info_https().map_err(|e| e.to_string())?;
+            let apps = c.app_list(&info.capabilities).map_err(|e| e.to_string())?;
+            if !apps.iter().any(|a| {
+                a.id == expected.id && a.uuid == expected.uuid && a.control == expected.control
+            }) {
+                return Err("This PC action changed. Refresh and try again.".into());
+            }
+            let request = nightjar_core::http::LaunchRequest {
+                app_id: expected.id,
+                app_uuid: expected.uuid.clone(),
+                role: expected.role(false),
+                ..Default::default()
+            };
+            c.launch(&request, &info)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "The PC declined this action".to_owned())?;
+            Ok("PC action sent".into())
+        });
+    }
     pub(super) fn party(&mut self, write: Option<Value>) {
         let Some(id) = self.current_host else {
             return;

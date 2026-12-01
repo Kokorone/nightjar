@@ -42,6 +42,9 @@ pub(super) struct Cover {
 
 impl Shell {
     pub(super) fn refresh(&mut self, id: u64) {
+        if cfg!(feature = "ui-capture") {
+            return;
+        }
         if self.hosts.get(id).is_none_or(|h| h.checking) {
             return;
         }
