@@ -796,12 +796,6 @@ static void engineEvent(void *c, const char *text) {
       NSMutableArray *items = [NSMutableArray
           arrayWithObject:[NSString stringWithFormat:@"Nightjar iOS\n%@",
                                                      s[@"value"] ?: @{}]];
-      for (NSString *name in [NSFileManager.defaultManager
-               contentsOfDirectoryAtPath:self.downloads
-                                   error:nil])
-        [items addObject:[NSURL fileURLWithPath:
-                                    [self.downloads
-                                        stringByAppendingPathComponent:name]]];
       UIActivityViewController *share =
           [[UIActivityViewController alloc] initWithActivityItems:items
                                             applicationActivities:nil];

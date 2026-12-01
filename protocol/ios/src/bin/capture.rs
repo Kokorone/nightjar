@@ -31,12 +31,15 @@ fn main() {
         );
         nightjar_desktop_ui::ui::demo::fill(&mut shell.hosts, &mut shell.launcher, &shell.ctx);
         shell.launcher.screen = screen;
+        let mut canvas = Canvas::new(w, h);
         if label == "control-center" {
+            let (mut warm,_) = shell.frame(w as f32,h as f32,1.0,0.0);
+            canvas.update_textures(&warm.textures_delta);
+            warm.textures_delta.clear();
             shell.streaming = true;
             shell.menu_open = true;
             shell.input(serde_json::json!({"type":"stats","fps":120,"rtt_ms":4,"codec":"HEVC"}));
         }
-        let mut canvas = Canvas::new(w, h);
         for frame in 0..3 {
             let (mut out, _) = shell.frame(w as f32, h as f32, 1.0, frame as f64 / 30.0);
             canvas.update_textures(&out.textures_delta);

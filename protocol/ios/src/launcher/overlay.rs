@@ -76,12 +76,19 @@ impl Shell {
             party_audio: available.party_audio,
             ..Default::default()
         };
-        let dock = stream_menu::dock(
+        let mut buttons=nightjar_policy::stream_menu::Buttons::default();
+        buttons.insert(nightjar_policy::stream_menu::Hotkey::Lb,nightjar_policy::stream_menu::NO_TILE.into());
+        buttons.insert(nightjar_policy::stream_menu::Hotkey::Rb,nightjar_policy::stream_menu::NO_TILE.into());
+        let mut dock = stream_menu::dock(
             &available,
             self.launcher.shortcuts.data.len(),
-            &Default::default(),
+            &buttons,
             &gates,
         );
+        // Native client audio is available even when the PC has no audio extension.
+        if dock.page(nightjar_policy::control_center::Module::Audio).is_none(){
+            dock.pages.push(nightjar_policy::control_center::Page{module:nightjar_policy::control_center::Module::Audio,cards:Vec::new(),rows:vec!["client_mute"]});
+        }
         let title = self
             .current_host
             .and_then(|id| self.hosts.get(id))
