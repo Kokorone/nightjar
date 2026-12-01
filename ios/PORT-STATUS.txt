@@ -2,14 +2,14 @@ Upstream: https://github.com/RamazanKara/nightjar
 Base: b931bf1ab20ea43812b6ba10ede2fb28bf12c339
 Fork: https://github.com/Kokorone/nightjar
 Branch: ios-port
-Version: 0.2.0 (build 2), experimental original-UI port, not full feature parity.
-Binary source: 85614486fa8733900477ffc3fe4662135533dde6
-Build: https://github.com/Kokorone/nightjar/actions/runs/46589507036
-Device IPA: arm64 iPhoneOS, unsigned, minimum iOS 16, SDK 18.5.0.
-Size: 6611140 bytes
-SHA-256: ac69da0cced46e8552e74938167fdf395f5436549eec01cae0bdf859e8483972
-Checks: 6 Rust bridge/UI tests, shared AV1 test, 3 packaging tests, C parser/HID/ABI
-checks, Clippy, native release device build. Final simulator launch/process/screenshot checks passed.
-Prior 0.1 IPA was reported signed and working by its user. Expanded 0.2 has not
-been physically tested in this session. Signing credentials are not included.
-See FEATURE-PARITY.md, BUILD-VERIFICATION.md and DEVICE-TESTING.md.
+Version: 0.2.1 (build 4), scrolling and UI rendering fixes; not full feature parity.
+Binary source: f7a816e05c4c480fdeb32195e0958f09d763ca5c
+Build: https://github.com/Kokorone/nightjar/actions/runs/46603477040
+Device IPA: arm64 iPhoneOS, unsigned; minimum iOS 16.0.0, SDK 18.5.0.
+Size: 6801114 bytes
+SHA-256: d19ea3bc090c8969bdbbd3e2018530e287b8b5f5abb42b454d8ae0d7271190e0
+Checks: 10 Rust bridge/UI tests, shared AV1 test, 3 packaging tests, C parser/HID/ABI,
+Clippy, optimized native device build, Simulator launch/process/screenshot and
+60-frame Metal buffer-reuse and two virtual-controller enable/disable cycles (8 allocations, no growth after warm-up).
+No physical-device UI FPS or stream measurement in this session.
+Signing credentials are not included. See BUILD-VERIFICATION.md and DEVICE-TESTING.md.
