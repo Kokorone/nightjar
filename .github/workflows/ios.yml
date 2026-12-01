@@ -10,7 +10,9 @@ permissions:
   contents: read
 jobs:
   ios:
-    runs-on: macos-15
+    # Explicit Intel pool avoids the current hosted ARM runner capacity shortage.
+    # The device target remains arm64; build.sh selects x86_64 only for Simulator.
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
