@@ -475,7 +475,7 @@ impl Shell {
                 _ => None,
             })
             .collect();
-        let reply = json!({"actions":std::mem::take(&mut self.actions),"keyboard":ctx.egui_wants_keyboard_input(),"copy":copied,"urls":urls,"menu":self.menu_open,"overlay":self.launcher.settings.overlay,"streaming":self.streaming});
+        let reply = json!({"actions":std::mem::take(&mut self.actions),"keyboard":ctx.text_edit_focused(),"copy":copied,"urls":urls,"menu":self.menu_open,"overlay":self.launcher.settings.overlay,"streaming":self.streaming});
         (output, reply)
     }
 }

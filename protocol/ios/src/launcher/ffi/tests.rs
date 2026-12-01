@@ -94,6 +94,7 @@ fn native_renderer_receives_fonts_meshes_and_valid_rotated_frames() {
         let value: Value =
             serde_json::from_slice(unsafe { CStr::from_ptr(raw) }.to_bytes()).unwrap();
         assert_eq!(value["ok"], true);
+        if i==0 {assert_eq!(value["value"]["keyboard"],false,"navigation focus must not summon the iOS software keyboard");}
         unsafe { crate::nj_string_free(raw) };
     }
     assert!(

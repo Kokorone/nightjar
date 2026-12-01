@@ -141,7 +141,7 @@ static void engineEvent(void *c, const char *text) {
     [self.launcher.topAnchor
         constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
     [self.launcher.bottomAnchor
-        constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor]
+        constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor]
   ]];
   self.launcher.shell = nj_ui_new(self.directory.UTF8String);
   __weak NJRootController *weak = self;

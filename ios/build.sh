@@ -20,7 +20,15 @@ command -v cmake >/dev/null
 command -v cargo >/dev/null
 export IPHONEOS_DEPLOYMENT_TARGET=16.0
 rustup target add "$target"
-(cd protocol && cargo build --locked --release --target "$target" -p nightjar-ios)
+if [[ "$mode" == device ]]; then
+  rust_profile=release
+  (cd protocol && cargo build --locked --release --target "$target" -p nightjar-ios)
+else
+  # A simulator smoke check needs functional assertions and fast compilation.
+  # The distributed device library above remains a separate optimized release.
+  rust_profile=debug
+  (cd protocol && cargo build --locked --target "$target" -p nightjar-ios)
+fi
 opus_commit=ddbe48383984d56acd9e1ab6a090c54ca6b735a6
 mkdir -p ios/build
 if [[ ! -d ios/build/opus-src/.git ]]; then
@@ -37,7 +45,7 @@ cmake --build "ios/build/opus-cmake-$mode" --config Release --target install
 (cd ios && xcodegen generate)
 xcodebuild -project ios/Nightjar.xcodeproj -scheme Nightjar -configuration Release \
   -sdk "$sdk" -destination "$destination" -derivedDataPath "ios/build/xcode-$mode" \
-  "NIGHTJAR_RUST_LIBRARY=$root/protocol/target/$target/release" \
+  "NIGHTJAR_RUST_LIBRARY=$root/protocol/target/$target/$rust_profile" \
   "NIGHTJAR_OPUS_ROOT=$root/ios/build/opus-$mode" \
   CODE_SIGNING_ALLOWED=NO "ARCHS=$arch" build
 app="ios/build/xcode-$mode/Build/Products/Release-$suffix/Nightjar.app"

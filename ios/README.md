@@ -6,6 +6,14 @@ This fork runs Nightjar's **original shared launcher and Control Center** on iPh
 
 This is a substantial experimental port, **not complete feature parity**. The matrix records implemented adapters and remaining work. The first IPA was reported signed and working by its user. That report does not validate the new codecs, audio, input, and UI in 0.2.
 
+## Interface previews
+
+These are reproducible CPU renders of the original UI with upstream demo fixtures. The device IPA has real hosts only.
+
+<img src="previews/home-phone.png" width="260" alt="Original Nightjar Home on a phone"> <img src="previews/settings-phone.png" width="260" alt="Phone settings layout">
+
+![Original Control Center](previews/control-center.png)
+
 ## Download and install without a Mac
 
 1. Open **Actions → iOS IPA** on this fork. Select the latest successful run for `ios-port` (or choose **Run workflow**).
