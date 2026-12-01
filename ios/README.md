@@ -2,7 +2,7 @@
 
 This fork runs Nightjar's **original shared launcher and Control Center** on iPhone/iPad, using a native Metal renderer. It replaces the first IPA's UIKit PC/game tables. Home, library, PC pages, artwork, Figtree typography, Obsidian Ruby / Alabaster themes, translations, profiles, and settings come from the upstream Rust UI.
 
-[Source branch](https://github.com/Kokorone/nightjar/tree/ios-port) · [Build/download](https://github.com/Kokorone/nightjar/actions/workflows/ios.yml) · [Feature parity](FEATURE-PARITY.md) · [Build verification](BUILD-VERIFICATION.md)
+[Download iOS 0.2](https://github.com/Kokorone/nightjar/releases/tag/ios-v0.2.0) · [Source branch](https://github.com/Kokorone/nightjar/tree/ios-port) · [Build/download](https://github.com/Kokorone/nightjar/actions/workflows/ios.yml) · [Feature parity](FEATURE-PARITY.md) · [Build verification](BUILD-VERIFICATION.md)
 
 This is a substantial experimental port, **not complete feature parity**. The matrix records implemented adapters and remaining work. The first IPA was reported signed and working by its user. That report does not validate the new codecs, audio, input, and UI in 0.2.
 
@@ -14,9 +14,11 @@ These are reproducible CPU renders of the original UI with upstream demo fixture
 
 ![Original Control Center](previews/control-center.png)
 
+[Actual native simulator first launch](previews/simulator-first-launch.png) (empty sandbox, no demo games).
+
 ## Download and install without a Mac
 
-1. Open **Actions → iOS IPA** on this fork. Select the latest successful run for `ios-port` (or choose **Run workflow**).
+1. For the verified 0.2 build, download the IPA from [the iOS 0.2 release](https://github.com/Kokorone/nightjar/releases/tag/ios-v0.2.0). For a fresh build, open **Actions → iOS IPA** on this fork. Select the latest successful run for `ios-port` (or choose **Run workflow**).
 2. Download **Nightjar-iOS-unsigned** from Artifacts and extract `Nightjar-unsigned.ipa`.
 3. Sign it with your existing enterprise signing tool, certificate, **and matching provisioning profile**. Install it using that tool.
 4. Keep the same bundle identifier and signing identity when upgrading to preserve the app's saved pairing/configuration. The repository uses `com.butterpollo.client`; a signing tool that rewrites it must do so consistently.

@@ -5,7 +5,7 @@ Compared against upstream `b931bf1ab20ea43812b6ba10ede2fb28bf12c339`. “Impleme
 | Area | iOS 0.2 | Limits / remaining work |
 | --- | --- | --- |
 | Original launcher design | Reuses `nightjar-desktop-ui` directly | Phone navigation/hero adapt to narrow widths; baked glass, no live blur renderer |
-| Themes, Figtree, language, contrast, UI scale | Original shared implementation | Accessibility/VoiceOver bridge still needed |
+| Themes, Figtree, language, contrast, UI scale | Original shared implementation | Platform font fallbacks and accessibility/VoiceOver bridge still needed |
 | Home, merged library, Continue, filters, favorites, hidden games, collections | Original models/UI and persistence | External SteamGridDB/IGDB facts enrichment adapters pending; host metadata works |
 | Game artwork and ambient backdrop | Host art + disk cache; upstream ambient bake | Four background loaders; external cover-provider lookup pending; full upstream texture eviction policy pending |
 | PC list, manual endpoint/port, rename, remove, pinned address, custom MACs | Implemented | Saved first-IPA identity and certificate pins retained |

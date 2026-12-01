@@ -1,14 +1,15 @@
 Upstream: https://github.com/RamazanKara/nightjar
-Base commit: b931bf1ab20ea43812b6ba10ede2fb28bf12c339
-Branch: ios-port
+Base: b931bf1ab20ea43812b6ba10ede2fb28bf12c339
 Fork: https://github.com/Kokorone/nightjar
-Build workflow: https://github.com/Kokorone/nightjar/actions/workflows/ios.yml
-Status: experimental source port; native iOS CI build passed; device test pending.
-Local checks: Rust compilation and Clippy passed; 4 bridge tests, 3 packaging
-tests and the C Annex B parser test passed. Project/workflow YAML and plist parsed.
-Successful native build: https://github.com/Kokorone/nightjar/actions/runs/46578244350
-Binary source commit: 7f681946e8275e5d6f089af64942162d704ce50a
-Unsigned arm64 iPhoneOS IPA produced by Xcode on the GitHub macOS runner.
-IPA SHA-256: 6dc14f1f9deb7a9c1f8c48fc78ea5dbc91189297c4e2bd8f1d27c27e5edf61b3
-Minimum iOS: 16.0. SDK used: 18.5. No embedded provisioning profile or code signature.
-Device testing and signing with the user's certificate/profile remain pending.
+Branch: ios-port
+Version: 0.2.0 (build 2), experimental original-UI port, not full feature parity.
+Binary source: 85614486fa8733900477ffc3fe4662135533dde6
+Build: https://github.com/Kokorone/nightjar/actions/runs/46589507036
+Device IPA: arm64 iPhoneOS, unsigned, minimum iOS 16, SDK 18.5.0.
+Size: 6611140 bytes
+SHA-256: ac69da0cced46e8552e74938167fdf395f5436549eec01cae0bdf859e8483972
+Checks: 6 Rust bridge/UI tests, shared AV1 test, 3 packaging tests, C parser/HID/ABI
+checks, Clippy, native release device build. Final simulator launch/process/screenshot checks passed.
+Prior 0.1 IPA was reported signed and working by its user. Expanded 0.2 has not
+been physically tested in this session. Signing credentials are not included.
+See FEATURE-PARITY.md, BUILD-VERIFICATION.md and DEVICE-TESTING.md.
