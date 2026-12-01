@@ -31,6 +31,7 @@ pub fn execute(b: &NjBridge, r: Value) -> Result<Value, String> {
     if op == "stop" {
         *b.input.lock().unwrap_or_else(|e| e.into_inner()) = None;
         drop(s.session.take());
+        s.bitrate_kbps = None;
         (b.callbacks.media_stop)(b.callbacks.context);
         return Ok(json!({}));
     }
@@ -40,7 +41,7 @@ pub fn execute(b: &NjBridge, r: Value) -> Result<Value, String> {
         let stream = &session.outcome().config;
         return Ok(
             json!({"type":"stats","frames":stats.frames_submitted,"rtt_ms":stats.rtt.map(|v|v.0.as_millis() as u64).unwrap_or(0),
-            "width":stream.width,"height":stream.height,"target_fps":stream.fps,"kbps":stream.bitrate_kbps,
+            "width":stream.width,"height":stream.height,"target_fps":stream.fps,"kbps":s.bitrate_kbps.unwrap_or(stream.bitrate_kbps as u32),
             "codec":match session.outcome().negotiated_video_format {n if n&sdp::VIDEO_FORMAT_MASK_AV1!=0=>"AV1",n if n&sdp::VIDEO_FORMAT_MASK_H265!=0=>"HEVC",_=>"H.264"},
             "queue":stats.decode_queue_len,"video_drops":stats.video.frame_drops,"decoder_drops":stats.video.decoder_drops,
             "packets":stats.video.packets_received,"recovered":stats.video.packets_recovered,"bytes":session.wire_bytes(),"microphone_available":session.microphone_available()}),
@@ -137,10 +138,13 @@ pub fn execute(b: &NjBridge, r: Value) -> Result<Value, String> {
         return Err("Pair with this PC first".into());
     }
     if op == "bitrate" {
-        return client
-            .set_bitrate(r["kbps"].as_u64().unwrap_or(20000) as u32)
-            .map(|v| json!(v))
-            .map_err(|e| e.to_string());
+        let kbps = r["kbps"]
+            .as_u64()
+            .filter(|v| (1..=2_000_000).contains(v))
+            .ok_or("Invalid bitrate")? as u32;
+        let applied = client.set_bitrate(kbps).map_err(|e| e.to_string())?;
+        s.bitrate_kbps = Some(applied);
+        return Ok(json!({"kbps":applied}));
     }
     if op == "clipboard_receive" {
         return client
@@ -340,6 +344,7 @@ pub fn execute(b: &NjBridge, r: Value) -> Result<Value, String> {
     );
     match started {
         Ok(session) => {
+            s.bitrate_kbps = Some(session.outcome().config.bitrate_kbps as u32);
             *b.input.lock().unwrap_or_else(|e| e.into_inner()) = Some(session.input_handle());
             s.session = Some(session);
             Ok(json!({}))

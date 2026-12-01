@@ -2,9 +2,10 @@
 
 Compared against upstream `b931bf1ab20ea43812b6ba10ede2fb28bf12c339`. “Implemented” means a code path is connected; it is not a claim of physical-device validation. Check BUILD-VERIFICATION.md for the precise binary and tests. No host brand names gate optional features: adapters use `HostCapabilities` and host responses.
 
-| Area | iOS 0.2 | Limits / remaining work |
+| Area | iOS 0.2.1 | Limits / remaining work |
 | --- | --- | --- |
 | Original launcher design | Reuses `nightjar-desktop-ui` directly | Phone navigation/hero adapt to narrow widths; baked glass, no live blur renderer |
+| UI scrolling and rendering | Touch release/cancel clears pointer; display refresh requested; reusable Metal mesh buffers | Regression replay and simulator buffer-reuse check; physical-device FPS still needs measurement |
 | Themes, Figtree, language, contrast, UI scale | Original shared implementation | Platform font fallbacks and accessibility/VoiceOver bridge still needed |
 | Home, merged library, Continue, filters, favorites, hidden games, collections | Original models/UI and persistence | External SteamGridDB/IGDB facts enrichment adapters pending; host metadata works |
 | Game artwork and ambient backdrop | Host art + disk cache; upstream ambient bake | Four background loaders; external cover-provider lookup pending; full upstream texture eviction policy pending |

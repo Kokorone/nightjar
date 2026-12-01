@@ -49,6 +49,10 @@ pub struct Shell {
     overlay_page: String,
     session_page: Option<nightjar_desktop_ui::session_page::Page>,
     stats: Value,
+    applied_bitrate: Option<u32>,
+    bitrate_draft: Option<u32>,
+    bitrate_pending: bool,
+    bitrate_error: Option<String>,
     stream_settings: Option<nightjar_desktop_config::config::Settings>,
     party: Option<nightjar_core::http::native_api::party_audio::PartyAudioState>,
     party_error: Option<String>,
@@ -175,6 +179,10 @@ impl Shell {
             overlay_page: String::new(),
             session_page: None,
             stats: json!({}),
+            applied_bitrate: None,
+            bitrate_draft: None,
+            bitrate_pending: false,
+            bitrate_error: None,
             stream_settings: None,
             party: None,
             party_error: None,
@@ -353,10 +361,12 @@ impl Shell {
             }
             "stream" => {
                 self.streaming = value["running"].as_bool().unwrap_or(false);
-                self.menu_open = false;
-                self.center.closed();
-                self.session_page = None;
-                self.overlay_page.clear();
+                self.close_menu();
+                self.stats = json!({});
+                self.applied_bitrate = None;
+                self.bitrate_draft = None;
+                self.bitrate_pending = false;
+                self.bitrate_error = None;
                 if let Some(error) = value["error"].as_str() {
                     self.launcher.message("Stream ended", error);
                 }
@@ -366,7 +376,24 @@ impl Shell {
                     self.refresh(id);
                 }
             }
-            "menu" => self.menu_open = !self.menu_open,
+            "menu" => {
+                if self.menu_open {
+                    self.close_menu();
+                } else {
+                    self.menu_open = true;
+                }
+            }
+            "bitrate_result" => {
+                self.bitrate_pending = false;
+                self.bitrate_draft = None;
+                self.bitrate_error = value["error"].as_str().map(str::to_owned);
+                if let Some(kbps) = value["kbps"]
+                    .as_u64()
+                    .filter(|v| (1..=2_000_000).contains(v))
+                {
+                    self.applied_bitrate = Some(kbps as u32);
+                }
+            }
             "stats" => self.stats = value,
             "files" => {
                 if let Some(page) = &mut self.launcher.files.page {

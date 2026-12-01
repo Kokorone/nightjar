@@ -5,10 +5,12 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CoreHaptics/CoreHaptics.h>
 #import <GameController/GameController.h>
+#include <TargetConditionals.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -28,6 +30,9 @@
 @property(nonatomic, strong) UILabel *status;
 @property(nonatomic, strong) UITextField *keyboard;
 @property(nonatomic, strong) GCVirtualController *virtualController;
+#if TARGET_OS_SIMULATOR
+@property(nonatomic) BOOL controllerSmokeStarted;
+#endif
 @property(nonatomic, strong) CADisplayLink *controllers;
 @property(nonatomic, strong) NSTimer *statistics;
 @property(nonatomic, copy) NSString *directory;
@@ -48,6 +53,8 @@
 @property(nonatomic, strong)
     NSMutableDictionary<NSNumber *, id<CHHapticPatternPlayer>> *hapticPlayers;
 - (void)handleEngine:(NSDictionary *)event;
+- (void)setVirtualControllerEnabled:(BOOL)enabled
+                         completion:(void (^)(NSError *))completion;
 @end
 
 static NJRootController *root(void *c) {
@@ -88,11 +95,65 @@ static void engineEvent(void *c, const char *text) {
 - (BOOL)prefersStatusBarHidden {
   return YES;
 }
+#if TARGET_OS_SIMULATOR
+- (void)viewDidAppear:(BOOL)animated {
+  [super viewDidAppear:animated];
+  if (!self.controllerSmokeStarted &&
+      [NSProcessInfo.processInfo.arguments
+          containsObject:@"--test-virtual-controller"]) {
+    self.controllerSmokeStarted = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC),
+                   dispatch_get_main_queue(), ^{
+                     [self testVirtualControllerRound:0];
+                   });
+  }
+}
+- (void)testVirtualControllerRound:(NSUInteger)round {
+  if (round == 2) {
+    fprintf(stderr, "NJ_CONTROLLER_SMOKE connected=2 disconnected=2\n");
+    fflush(stderr);
+    return;
+  }
+  [self
+      setVirtualControllerEnabled:YES
+                       completion:^(NSError *error) {
+                         if (error) {
+                           fprintf(stderr, "NJ_CONTROLLER_SMOKE failed=%s\n",
+                                   error.localizedDescription.UTF8String);
+                           fflush(stderr);
+                           return;
+                         }
+                         dispatch_after(
+                             dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2),
+                             dispatch_get_main_queue(), ^{
+                               if (!self.virtualController.controller
+                                        .extendedGamepad) {
+                                 fprintf(
+                                     stderr,
+                                     "NJ_CONTROLLER_SMOKE failed=no_gamepad\n");
+                                 fflush(stderr);
+                                 return;
+                               }
+                               [self setVirtualControllerEnabled:NO
+                                                      completion:nil];
+                               dispatch_after(
+                                   dispatch_time(DISPATCH_TIME_NOW,
+                                                 NSEC_PER_SEC / 2),
+                                   dispatch_get_main_queue(), ^{
+                                     [self
+                                         testVirtualControllerRound:round + 1];
+                                   });
+                             });
+                       }];
+}
+#endif
 - (BOOL)prefersHomeIndicatorAutoHidden {
   return self.running;
 }
 - (void)viewDidLoad {
   [super viewDidLoad];
+  // Poll profile objects ourselves for both the host and the original launcher.
+  self.controllerUserInteractionEnabled = NO;
   atomic_init(&_cancelRequested, false);
   self.view.backgroundColor = [UIColor colorWithWhite:0.025 alpha:1];
   self.worker = dispatch_queue_create("Nightjar.engine-operations",
@@ -371,10 +432,28 @@ static void engineEvent(void *c, const char *text) {
           [layer.videoGravity isEqual:AVLayerVideoGravityResizeAspect]
               ? AVLayerVideoGravityResizeAspectFill
               : AVLayerVideoGravityResizeAspect;
-    } else if ([s isEqual:@"bitrate"])
-      [self hostRequest:@{@"op" : @"bitrate", @"kbps" : a[@"kbps"]}
-                  title:@"Bitrate"];
-    else if ([s isEqual:@"clipboard_send"])
+    } else if ([s isEqual:@"bitrate"]) {
+      NSDictionary *plan = self.launchPlan;
+      dispatch_async(self.worker, ^{
+        NSDictionary *result =
+            [self request:@{@"op" : @"bitrate", @"kbps" : a[@"kbps"]}];
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if (!self.running || self.stopping || self.launchPlan != plan)
+            return;
+          if ([result[@"ok"] boolValue])
+            [self.launcher send:@{
+              @"type" : @"bitrate_result",
+              @"kbps" : result[@"value"][@"kbps"]
+            }];
+          else
+            [self.launcher send:@{
+              @"type" : @"bitrate_result",
+              @"error" : result[@"error"]
+                  ?: @"The PC refused the bitrate change."
+            }];
+        });
+      });
+    } else if ([s isEqual:@"clipboard_send"])
       [self hostRequest:@{
         @"op" : @"clipboard_send",
         @"text" : UIPasteboard.generalPasteboard.string ?: @""
@@ -816,21 +895,59 @@ static void engineEvent(void *c, const char *text) {
   return YES;
 }
 - (void)toggleVirtualController {
-  if (self.virtualController) {
+  [self setVirtualControllerEnabled:!self.virtualController
+                         completion:^(NSError *error) {
+                           if (error)
+                             [self message:@"On-screen controller"
+                                      body:error.localizedDescription];
+                         }];
+}
+- (void)setVirtualControllerEnabled:(BOOL)enabled
+                         completion:(void (^)(NSError *))completion {
+  if (!enabled) {
     [self.virtualController disconnect];
     self.virtualController = nil;
+    if (completion)
+      completion(nil);
+    return;
+  }
+  // The system overlay belongs to an active UIWindowScene, not a legacy
+  // UIWindow.
+  if (!self.view.window.windowScene ||
+      self.view.window.windowScene.activationState !=
+          UISceneActivationStateForegroundActive) {
+    if (completion)
+      completion([NSError
+          errorWithDomain:@"Nightjar"
+                     code:1
+                 userInfo:@{
+                   NSLocalizedDescriptionKey : @"Open Nightjar before enabling "
+                                               @"the on-screen controller."
+                 }]);
     return;
   }
   GCVirtualControllerConfiguration *c = [GCVirtualControllerConfiguration new];
   c.elements = [NSSet setWithArray:@[
     GCInputLeftThumbstick, GCInputRightThumbstick, GCInputButtonA,
     GCInputButtonB, GCInputButtonX, GCInputButtonY, GCInputLeftShoulder,
-    GCInputRightShoulder, GCInputLeftTrigger, GCInputRightTrigger,
-    GCInputDirectionPad
+    GCInputRightShoulder, GCInputLeftTrigger, GCInputRightTrigger
   ]];
   self.virtualController =
       [[GCVirtualController alloc] initWithConfiguration:c];
-  [self.virtualController connectWithReplyHandler:^(NSError *error){
+  GCVirtualController *controller = self.virtualController;
+  __weak NJRootController *weak = self;
+  [controller connectWithReplyHandler:^(NSError *error) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      NJRootController *owner = weak;
+      if (!owner || owner.virtualController != controller)
+        return;
+      if (error) {
+        [controller disconnect];
+        owner.virtualController = nil;
+      }
+      if (completion)
+        completion(error);
+    });
   }];
 }
 - (void)pollControllers {

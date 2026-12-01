@@ -1,4 +1,4 @@
-> **iOS 0.2 port:** Original Nightjar launcher and Control Center on a native Metal shell. [Build/signing guide](ios/README.md), [feature parity and remaining work](ios/FEATURE-PARITY.md), and [binary verification](ios/BUILD-VERIFICATION.md). The first IPA was reported signed and working; the expanded build needs its own device acceptance.
+> **iOS 0.2.1 port:** Original Nightjar launcher and Control Center on a native Metal shell, with touch-scrolling and rendering fixes. [Download IPA](https://github.com/Kokorone/nightjar/releases/download/ios-v0.2.1/Nightjar-0.2.1-unsigned.ipa) · [Download ZIP](https://github.com/Kokorone/nightjar/releases/download/ios-v0.2.1/Nightjar-iOS-0.2.1-download.zip). [Build/signing guide](ios/README.md), [feature parity and remaining work](ios/FEATURE-PARITY.md), and [binary verification](ios/BUILD-VERIFICATION.md). The first IPA was reported signed and working; the expanded build needs its own device acceptance.
 
 <p align="center">
   <img src="docs/assets/banner.png" width="800" alt="Nightjar: low-latency game streaming from your PC">

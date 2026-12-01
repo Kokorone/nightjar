@@ -25,3 +25,12 @@ assert any(frame >= 60 and buffers >= 6 and growths == 0 and fps >= 60 and meshe
 PY
 xcrun simctl io "$device" screenshot ios/build/simulator-launcher.png
 xcrun simctl terminate "$device" com.butterpollo.client
+xcrun simctl launch --stderr="$(pwd)/ios/build/controller-smoke.log" "$device" com.butterpollo.client --test-virtual-controller
+for _ in {1..30}; do
+  if grep -q 'NJ_CONTROLLER_SMOKE connected=2 disconnected=2' ios/build/controller-smoke.log; then break; fi
+  sleep 1
+done
+cat ios/build/controller-smoke.log
+xcrun simctl spawn "$device" launchctl list | grep 'com.butterpollo.client'
+grep -q 'NJ_CONTROLLER_SMOKE connected=2 disconnected=2' ios/build/controller-smoke.log
+xcrun simctl terminate "$device" com.butterpollo.client

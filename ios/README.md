@@ -6,8 +6,12 @@ This fork runs Nightjar's **original shared launcher and Control Center** on iPh
 
 This is a substantial experimental port, **not complete feature parity**. The matrix records implemented adapters and remaining work. The first IPA was reported signed and working by its user. That report does not validate the new codecs, audio, input, and UI in 0.2.
 
-## Changes in 0.2.1
+## Changes in 0.2.1 (build 4)
 
+- The app uses a scene-backed window and a GameController event view controller for Apple's on-screen controller. Connection failures are reported; a simulator check enables/disables it twice.
+- Session and graphics has a pinned Back to controls action. Resume and Return to stream clear the subpage, so other tabs work after reopening.
+- The in-stream bitrate control starts from the resolved automatic/profile/negotiated target, sends edits on commit, and displays the host-acknowledged target. PCs without live bitrate support get a disabled control and a reconnect explanation. Runtime edits do not overwrite saved automatic or profile settings.
+- The home-screen icon comes from the upstream Nightjar store icon, compiled as an iOS AppIcon asset.
 - Settings scrolling stays in place after lifting the finger and starting another swipe. Touch release/cancellation now clears the simulated pointer, so a new touch cannot become a large unintended drag.
 - The launcher and Control Center request the screen's refresh rate instead of being capped at 30 FPS. Actual FPS still depends on device load, power mode and system scheduling.
 - Metal reuses three sets of vertex/index buffers, growing them only when necessary. Meshes share packed uploads, and Rust reuses its vertex conversion storage. Layout/tessellation happens before acquiring the drawable.
@@ -36,6 +40,8 @@ These are reproducible CPU renders of the original UI with upstream demo fixture
 The workflow builds on GitHub's Mac runner; your computer needs no Xcode. Signing remains local to your signing tool. No certificate, private key, profile, password, or signing service is committed or sent to Actions.
 
 The code is compiled ahead of time and does not require JIT. No private/JIT entitlements are added. Use the same signing setup that worked with the first IPA.
+
+If an earlier in-stream slider saved **1 Mbps** into Video settings, turn **Automatic bitrate** back on or choose your desired manual bitrate before reconnecting. This update preserves explicitly saved settings; the active stream's target and actual network traffic are different quantities.
 
 ## Using this build
 

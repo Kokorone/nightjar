@@ -21,6 +21,7 @@ struct State {
     port: u16,
     directory: std::path::PathBuf,
     session: Option<Session>,
+    bitrate_kbps: Option<u32>,
 }
 
 pub struct NjBridge {

@@ -10,6 +10,19 @@ use nightjar_desktop_ui::{
 };
 use nightjar_policy::control_center::{Gates, Surface};
 impl Shell {
+    pub(super) fn back_to_controls(&mut self) {
+        self.overlay_page.clear();
+        self.session_page = None;
+    }
+    pub(super) fn close_menu(&mut self) {
+        self.menu_open = false;
+        self.back_to_controls();
+        self.center.closed();
+        nightjar_desktop_ui::stream_overlay_widgets::take_pending_bitrate_slider(&self.ctx);
+        if !self.bitrate_pending {
+            self.bitrate_draft = None;
+        }
+    }
     pub(super) fn has(&self, feature: Feature) -> bool {
         self.current_host
             .and_then(|id| self.hosts.get(id))
@@ -21,10 +34,9 @@ impl Shell {
         theme::set_over_video(&ctx, true);
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             if !self.overlay_page.is_empty() {
-                self.overlay_page.clear();
-                self.session_page = None;
+                self.back_to_controls();
             } else {
-                self.menu_open = !self.menu_open;
+                self.close_menu();
             }
         }
         if self.launcher.settings.overlay {
@@ -49,8 +61,7 @@ impl Shell {
                 });
         }
         if !self.menu_open {
-            self.center.closed();
-            self.session_page = None;
+            self.close_menu();
             return;
         }
         let available = stream_menu::Available {
@@ -76,9 +87,15 @@ impl Shell {
             party_audio: available.party_audio,
             ..Default::default()
         };
-        let mut buttons=nightjar_policy::stream_menu::Buttons::default();
-        buttons.insert(nightjar_policy::stream_menu::Hotkey::Lb,nightjar_policy::stream_menu::NO_TILE.into());
-        buttons.insert(nightjar_policy::stream_menu::Hotkey::Rb,nightjar_policy::stream_menu::NO_TILE.into());
+        let mut buttons = nightjar_policy::stream_menu::Buttons::default();
+        buttons.insert(
+            nightjar_policy::stream_menu::Hotkey::Lb,
+            nightjar_policy::stream_menu::NO_TILE.into(),
+        );
+        buttons.insert(
+            nightjar_policy::stream_menu::Hotkey::Rb,
+            nightjar_policy::stream_menu::NO_TILE.into(),
+        );
         let mut dock = stream_menu::dock(
             &available,
             self.launcher.shortcuts.data.len(),
@@ -86,8 +103,15 @@ impl Shell {
             &gates,
         );
         // Native client audio is available even when the PC has no audio extension.
-        if dock.page(nightjar_policy::control_center::Module::Audio).is_none(){
-            dock.pages.push(nightjar_policy::control_center::Page{module:nightjar_policy::control_center::Module::Audio,cards:Vec::new(),rows:vec!["client_mute"]});
+        if dock
+            .page(nightjar_policy::control_center::Module::Audio)
+            .is_none()
+        {
+            dock.pages.push(nightjar_policy::control_center::Page {
+                module: nightjar_policy::control_center::Module::Audio,
+                cards: Vec::new(),
+                rows: vec!["client_mute"],
+            });
         }
         let title = self
             .current_host
@@ -123,6 +147,7 @@ impl Shell {
         };
         let mut state = std::mem::take(&mut self.center);
         let (mut chosen, mut leave, mut shortcut) = (None, None, None);
+        let mut back = false;
         let shown = center::show(
             &ctx,
             &mut state,
@@ -193,9 +218,9 @@ impl Shell {
                             host_control: false,
                         },
                     ) {
-                        session_ui::Outcome::Resume => self.menu_open = false,
+                        session_ui::Outcome::Resume => self.close_menu(),
                         session_ui::Outcome::Back => {
-                            self.overlay_page.clear();
+                            self.back_to_controls();
                         }
                         session_ui::Outcome::Disconnect | session_ui::Outcome::Leave => {
                             self.actions.push(json!({
@@ -210,7 +235,7 @@ impl Shell {
                                         .map_err(|e| e.to_string())
                                 });
                             }
-                            self.menu_open = false;
+                            self.close_menu();
                         }
                         _ => {}
                     }
@@ -234,7 +259,7 @@ impl Shell {
                             self.actions.push(json!({
                                 "action":"keyboard"}
                             ));
-                            self.menu_open = false;
+                            self.close_menu();
                         }
                         if menu_style::action(ui, Icon::Controller, "On-screen controller", None)
                             .clicked()
@@ -242,7 +267,7 @@ impl Shell {
                             self.actions.push(json!({
                                 "action":"touch_controls"}
                             ));
-                            self.menu_open = false;
+                            self.close_menu();
                         }
                     } else {
                         if menu_style::action(ui, Icon::Screen, "Video fit / fill", None).clicked()
@@ -287,12 +312,20 @@ impl Shell {
                 }
             },
             |ui| {
+                if !sub_page.is_empty()
+                    && menu_style::action(ui, Icon::Back, "Back to controls", None).clicked()
+                {
+                    back = true;
+                }
                 leave = stream_menu::dock_footer(ui, &dock, None);
             },
         );
         self.center = state;
+        if back {
+            self.back_to_controls();
+        }
         if shown.scrim_clicked {
-            self.menu_open = false;
+            self.close_menu();
         }
         if self.overlay_page.is_empty() {
             self.session_page = None;
@@ -402,12 +435,7 @@ impl Shell {
         if let Some(leave) = leave {
             match leave {
                 Leave::Close => {
-                    if self.overlay_page.is_empty() {
-                        self.menu_open = false;
-                    } else {
-                        self.overlay_page.clear();
-                        self.session_page = None;
-                    }
+                    self.close_menu();
                 }
                 Leave::Disconnect => self.actions.push(json!({
                     "action":"disconnect"}
@@ -418,18 +446,62 @@ impl Shell {
             }
         }
     }
+    pub(super) fn stream_bitrate_kbps(&self) -> u32 {
+        self.applied_bitrate
+            .or_else(|| {
+                self.stats["kbps"]
+                    .as_u64()
+                    .filter(|v| (1..=2_000_000).contains(v))
+                    .map(|v| v as u32)
+            })
+            .unwrap_or_else(|| {
+                nightjar_desktop_config::stream_types::stream_mode(
+                    self.stream_settings
+                        .as_ref()
+                        .unwrap_or(&self.launcher.settings),
+                    self.launcher.display,
+                )
+                .3
+            })
+    }
     fn bitrate(&mut self, ui: &mut egui::Ui) {
-        let mut kbps = self.launcher.settings.bitrate_kbps.max(1000);
+        let mut kbps = self
+            .bitrate_draft
+            .unwrap_or_else(|| self.stream_bitrate_kbps());
         let before = kbps;
-        nightjar_desktop_ui::stream_overlay_widgets::bitrate_slider_bar(ui, &mut kbps, true);
+        let supported = self.has(Feature::RuntimeBitrate);
+        let commit = nightjar_desktop_ui::stream_overlay_widgets::bitrate_slider_bar(
+            ui,
+            &mut kbps,
+            supported && !self.bitrate_pending,
+        );
         if kbps != before {
-            self.launcher.settings.bitrate_kbps = kbps;
-            let _ = self.store.save_settings(&self.launcher.settings);
-            if self.has(Feature::RuntimeBitrate) {
-                self.actions.push(json!({
-                    "action":"bitrate","kbps":kbps}
-                ));
-            }
+            self.bitrate_draft = Some(kbps);
+            self.bitrate_error = None;
+        }
+        if commit {
+            self.bitrate_pending = true;
+            self.actions.push(json!({"action":"bitrate","kbps":kbps}));
+        }
+        menu_style::note(
+            ui,
+            "Target bitrate; actual network traffic varies with the picture and protocol overhead.",
+        );
+        if !supported {
+            menu_style::note(
+                ui,
+                "This PC cannot change bitrate during a stream. Set it in Video settings, then reconnect.",
+            );
+        } else if self.bitrate_pending {
+            menu_style::note(ui, "Applying bitrate…");
+        } else {
+            menu_style::note(
+                ui,
+                "Changes here apply to this stream. Saved automatic and profile settings stay in effect for the next connection.",
+            );
+        }
+        if let Some(error) = &self.bitrate_error {
+            menu_style::note(ui, error);
         }
     }
 }

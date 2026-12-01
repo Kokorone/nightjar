@@ -190,3 +190,145 @@ fn settings_touch_scroll_stays_scrolled_between_gestures() {
         let _ = std::fs::remove_dir_all(path);
     }
 }
+
+fn overlay_frame(s: &mut Shell, tick: &mut u32) -> Vec<egui::epaint::ClippedShape> {
+    let (mut out, _) = s.frame(430.0, 900.0, 3.0, f64::from(*tick) / 60.0);
+    *tick += 1;
+    out.textures_delta.clear();
+    std::mem::take(&mut out.shapes)
+}
+fn text_point(shapes: &[egui::epaint::ClippedShape], label: &str) -> egui::Pos2 {
+    fn find(shape: &egui::epaint::Shape, label: &str) -> Option<egui::Pos2> {
+        match shape {
+            egui::epaint::Shape::Text(text) if text.galley.text() == label => {
+                Some(text.pos + text.galley.size() * 0.5)
+            }
+            egui::epaint::Shape::Vec(children) => children.iter().find_map(|s| find(s, label)),
+            _ => None,
+        }
+    }
+    shapes
+        .iter()
+        .find_map(|s| find(&s.shape, label))
+        .unwrap_or_else(|| panic!("missing visible label {label}"))
+}
+fn tap(s: &mut Shell, tick: &mut u32, point: egui::Pos2) {
+    let point = point * s.ctx.zoom_factor();
+    s.input(json!({"type":"pointer","x":point.x,"y":point.y,"phase":"start","down":true}));
+    overlay_frame(s, tick);
+    s.input(json!({"type":"pointer","x":point.x,"y":point.y,"phase":"end","down":false}));
+    overlay_frame(s, tick);
+    overlay_frame(s, tick);
+}
+fn open_session_page(s: &mut Shell) {
+    s.input(json!({"type":"stream","running":true}));
+    s.input(json!({"type":"menu"}));
+    s.overlay_page = "Session and graphics".into();
+    // A failed factory exposes the real page and its Resume button, without
+    // starting a network request or requiring a paired PC in this regression.
+    s.session_page = Some(nightjar_desktop_ui::session_page::Page::open::<
+        super::super::native::Api,
+    >(|| Err("Test host offline".into()), Arc::new(|| {})));
+}
+#[test]
+fn resume_from_session_page_unlocks_tabs_when_menu_reopens() {
+    use nightjar_desktop_ui::ui::control_center::{DrawerTab, tab_id};
+    let (mut s, path) = shell();
+    let mut tick = 0;
+    open_session_page(&mut s);
+    for _ in 0..8 {
+        overlay_frame(&mut s, &mut tick);
+    }
+    let shapes = overlay_frame(&mut s, &mut tick);
+    tap(&mut s, &mut tick, text_point(&shapes, "Resume"));
+    assert!(!s.menu_open);
+    assert!(s.overlay_page.is_empty() && s.session_page.is_none());
+    s.input(json!({"type":"menu"}));
+    for _ in 0..8 {
+        overlay_frame(&mut s, &mut tick);
+    }
+    let picture = s
+        .ctx
+        .read_response(tab_id(DrawerTab::Picture))
+        .unwrap()
+        .rect
+        .center();
+    tap(&mut s, &mut tick, picture);
+    assert_eq!(
+        s.center.tab,
+        DrawerTab::Picture,
+        "Picture tab must work after resuming and reopening"
+    );
+    drop(s);
+    let _ = std::fs::remove_dir_all(path);
+}
+#[test]
+fn session_page_has_a_touch_back_to_controls_without_leaving_stream() {
+    use nightjar_desktop_ui::ui::control_center::{DrawerTab, tab_id};
+    let (mut s, path) = shell();
+    let mut tick = 0;
+    open_session_page(&mut s);
+    for _ in 0..8 {
+        overlay_frame(&mut s, &mut tick);
+    }
+    let shapes = overlay_frame(&mut s, &mut tick);
+    tap(&mut s, &mut tick, text_point(&shapes, "Back to controls"));
+    assert!(s.streaming && s.menu_open);
+    assert!(s.overlay_page.is_empty() && s.session_page.is_none());
+    for _ in 0..8 {
+        overlay_frame(&mut s, &mut tick);
+    }
+    let audio = s
+        .ctx
+        .read_response(tab_id(DrawerTab::Audio))
+        .unwrap()
+        .rect
+        .center();
+    tap(&mut s, &mut tick, audio);
+    assert_eq!(s.center.tab, DrawerTab::Audio);
+    drop(s);
+    let _ = std::fs::remove_dir_all(path);
+}
+#[test]
+fn stream_bitrate_uses_resolved_auto_profile_and_host_acknowledgement() {
+    use nightjar_desktop_config::{config::Settings, stream_types::stream_mode};
+    let (mut s, path) = shell();
+    s.launcher.settings.bitrate_kbps = 0;
+    let auto = stream_mode(&s.launcher.settings, s.launcher.display).3;
+    assert!(auto > 1000);
+    assert_eq!(
+        s.stream_bitrate_kbps(),
+        auto,
+        "automatic is a resolved target, not 1 Mbps"
+    );
+    s.stream_settings = Some(Settings {
+        bitrate_kbps: 50000,
+        ..s.launcher.settings.clone()
+    });
+    assert_eq!(
+        s.stream_bitrate_kbps(),
+        50000,
+        "per-stream/profile value wins over global default"
+    );
+    s.input(json!({"type":"stats","kbps":42000}));
+    assert_eq!(s.stream_bitrate_kbps(), 42000, "negotiated target wins");
+    s.input(json!({"type":"bitrate_result","kbps":37500}));
+    assert_eq!(
+        s.stream_bitrate_kbps(),
+        37500,
+        "use the bitrate the PC actually acknowledged"
+    );
+    s.bitrate_draft = Some(60000);
+    s.bitrate_pending = true;
+    s.input(json!({"type":"bitrate_result","error":"PC refused"}));
+    assert_eq!(s.stream_bitrate_kbps(), 37500);
+    assert!(!s.bitrate_pending && s.bitrate_draft.is_none());
+    assert_eq!(s.bitrate_error.as_deref(), Some("PC refused"));
+    assert_eq!(
+        s.launcher.settings.bitrate_kbps, 0,
+        "runtime edits must preserve saved automatic mode"
+    );
+    assert_eq!(s.stream_settings.as_ref().unwrap().bitrate_kbps, 50000);
+    drop(s);
+    let _ = std::fs::remove_dir_all(path);
+}

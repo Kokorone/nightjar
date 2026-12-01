@@ -1,3 +1,4 @@
+#import <GameController/GameController.h>
 #import <UIKit/UIKit.h>
-@interface NJRootController : UIViewController
+@interface NJRootController : GCEventViewController
 @end

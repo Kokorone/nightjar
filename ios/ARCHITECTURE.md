@@ -8,6 +8,10 @@ Touch release and cancellation send both pointer release and `PointerGone` to eg
 
 `launcher/hosts.rs` adapts identity, certificate pinning, host polling, pairing, app/native library snapshots, and cover loading. Covers decode and bake upstream ambience on at most four background workers. `commands.rs` persists shared settings/profiles/library choices and dispatches work. `native.rs` implements the original session, files, shared-folder, co-op, neural and remote-check traits. Host requests run off the UI thread.
 
+`App.m` creates a scene-backed window, with `NJRootController` inheriting from `GCEventViewController`. The system virtual controller connects only to an active scene and reports errors on the main thread. A simulator-only launch argument tests two enable/disable cycles; that harness is excluded from the device target.
+
+The Control Center clears its subpage/worker on every close or Resume. A pinned Back to controls action keeps the stream and menu open while unlocking the tab bar. Bitrate UI keeps a draft separate from the acknowledged current target and saved settings; native statistics use the negotiated target or latest host acknowledgement. The displayed number is a target, not measured network throughput.
+
 `ShellController.m` owns the engine and serial operation queue. `requests.rs` maps layered settings through the shared stream sizing policy, negotiates hardware-supported formats, starts/stops sessions, exposes statistics and sends input. Cancellation can interrupt startup without taking its state lock. Automatic reconnect is bounded to five attempts and uses resume-only requests, so a vanished game is not launched again automatically.
 
 `Media.m` adapts compressed frames into CoreMedia sample buffers for H.264, HEVC and AV1. The pure AV1 configuration parser is shared with macOS at `client/src/video/apple.rs`. Audio uses libopus multistream decoding and a bounded SPSC ring feeding RemoteIO; multichannel output is selected where possible, otherwise surround is downmixed. Microphone capture uses AVAudioEngine/AVAudioConverter, a serial encoding queue and 20 ms mono Opus packets.
