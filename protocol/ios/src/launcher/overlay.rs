@@ -9,7 +9,6 @@ use nightjar_desktop_ui::{
     ui::{control_center as center, control_center_cards as cards},
 };
 use nightjar_policy::control_center::{Gates, Surface};
-
 impl Shell {
     pub(super) fn has(&self, feature: Feature) -> bool {
         self.current_host
@@ -57,7 +56,10 @@ impl Shell {
         let available = stream_menu::Available {
             overlay: self.launcher.settings.overlay,
             shortcuts: true,
-            microphone: Some(self.launcher.settings.microphone),
+            microphone: self.stats["microphone_available"]
+                .as_bool()
+                .unwrap_or(false)
+                .then_some(self.launcher.settings.microphone),
             quality: true,
             clipboard: self.has(Feature::Clipboard),
             session: self.has(Feature::NativeApi),
@@ -138,7 +140,11 @@ impl Shell {
                                 muted,
                                 ..
                             } => {
-                                json!({"own_mix":{"game_volume_pct":game_volume_pct,"voice_volume_pct":voice_volume_pct,"ducking":ducking,"muted":muted}})
+                                json!({
+                                    "own_mix":{
+                                        "game_volume_pct":game_volume_pct,"voice_volume_pct":voice_volume_pct,"ducking":ducking,"muted":muted}
+                                }
+                                )
                             }
                             Action::SetGuestSlot {
                                 slot_id,
@@ -147,10 +153,20 @@ impl Shell {
                                 pan,
                                 ..
                             } => {
-                                json!({"slot_updates":[{"slot_id":slot_id,"muted_for_me":muted_for_me,"volume_pct":volume_pct,"pan":pan}]})
+                                json!({
+                                    "slot_updates":[{
+                                        "slot_id":slot_id,"muted_for_me":muted_for_me,"volume_pct":volume_pct,"pan":pan}
+                                    ]}
+                                )
                             }
                             Action::SetHostOutput { couch_mirror } => {
-                                json!({"host_output_mode":if couch_mirror{"couch_mirror"}else{"remote_only"}})
+                                json!({
+                                    "host_output_mode":if couch_mirror{
+                                        "couch_mirror"}
+                                    else{
+                                        "remote_only"}
+                                }
+                                )
                             }
                         };
                         self.party(Some(write));
@@ -175,10 +191,14 @@ impl Shell {
                             self.overlay_page.clear();
                         }
                         session_ui::Outcome::Disconnect | session_ui::Outcome::Leave => {
-                            self.actions.push(json!({"action":"disconnect"}))
+                            self.actions.push(json!({
+                                "action":"disconnect"}
+                            ))
                         }
                         session_ui::Outcome::HostMenu => {
-                            self.actions.push(json!({"action":"host_menu"}));
+                            self.actions.push(json!({
+                                "action":"host_menu"}
+                            ));
                             self.menu_open = false;
                         }
                         _ => {}
@@ -200,19 +220,25 @@ impl Shell {
                     cards::wide(ui, Icon::Gauge, "Bitrate", None, |ui| self.bitrate(ui));
                     if tab == center::DrawerTab::Quick {
                         if menu_style::action(ui, Icon::Keyboard, "PC keyboard", None).clicked() {
-                            self.actions.push(json!({"action":"keyboard"}));
+                            self.actions.push(json!({
+                                "action":"keyboard"}
+                            ));
                             self.menu_open = false;
                         }
                         if menu_style::action(ui, Icon::Controller, "On-screen controller", None)
                             .clicked()
                         {
-                            self.actions.push(json!({"action":"touch_controls"}));
+                            self.actions.push(json!({
+                                "action":"touch_controls"}
+                            ));
                             self.menu_open = false;
                         }
                     } else {
                         if menu_style::action(ui, Icon::Screen, "Video fit / fill", None).clicked()
                         {
-                            self.actions.push(json!({"action":"video_fit"}));
+                            self.actions.push(json!({
+                                "action":"video_fit"}
+                            ));
                         }
                         menu_style::note(
                             ui,
@@ -229,8 +255,9 @@ impl Shell {
                     )
                     .changed()
                 {
-                    self.actions
-                        .push(json!({"action":"mute","value":self.launcher.settings.mute_audio}));
+                    self.actions.push(json!({
+                        "action":"mute","value":self.launcher.settings.mute_audio}
+                    ));
                     let _ = self.store.save_settings(&self.launcher.settings);
                 }
             },
@@ -246,30 +273,106 @@ impl Shell {
             self.session_page = None;
         }
         if let Some(keys) = shortcut {
-            self.actions.push(json!({"action":"shortcut","keys":keys}));
+            self.actions.push(json!({
+                "action":"shortcut","keys":keys}
+            ));
         }
         if let Some(chosen) = chosen {
             match chosen {
-            Chosen::Shortcut(n)=>{if let Some(s)=self.launcher.shortcuts.data.get(n){self.actions.push(json!({"action":"shortcut","keys":s.keys}));}},
-            Chosen::Add=>self.actions.push(json!({"action":"disconnect_shortcuts"})),
-            Chosen::Tile(id)=>match id {
-                "overlay"=>{self.launcher.settings.overlay=!self.launcher.settings.overlay;let _=self.store.save_settings(&self.launcher.settings);},
-                "microphone"=>{self.launcher.settings.microphone=!self.launcher.settings.microphone;self.actions.push(json!({"action":"microphone","enabled":self.launcher.settings.microphone}));},
-                "shortcuts"=>self.overlay_page="Shortcuts".into(),
-                "native_page"=>{if let Some(id)=self.current_host && let Ok(c)=self.client(id){self.session_page=Some(session_page::Page::open(move||Ok(native::Api(c.detached())),Arc::new(||{})));self.overlay_page="Session and graphics".into();}},
-                "picture"=>self.center.tab=center::DrawerTab::Picture,
-                "bitrate"=>{},
-                "clipboard_send"|"clipboard_receive"|"reconnect"=>self.actions.push(json!({"action":id})),
-                "controller_settings"=>self.actions.push(json!({"action":"disconnect_settings"})),
-                "export_statistics"=>self.actions.push(json!({"action":"share_diagnostics"})),
-                "party_audio"=>{self.overlay_page="Party audio".into();self.party(None);},
-                "suspend_game"|"resume_game"=>{if let Some(host)=self.current_host{let resume=id=="resume_game";self.task(host,move|c|{let s=if resume{c.resume_game()}else{c.suspend_game()}.map_err(|e|e.to_string())?;Ok(format!("Game state: {:?}",s))});}},
-                "save_clip"=>{if let Some(host)=self.current_host{self.task(host,|c|c.save_dvr_clip(None).map(|s|format!("Clip saved on PC: {s:?}")).map_err(|e|e.to_string()));}},
-                "record"=>{if let Some(host)=self.current_host{self.task(host,|c|{use nightjar_core::http::native_api::dvr::RecordAction;let status=c.dvr_status().map_err(|e|e.to_string())?;let action=if status.recording{RecordAction::Stop}else{RecordAction::Start};c.dvr_record(action).map(|s|format!("Recording: {s:?}")).map_err(|e|e.to_string())});}},
-                "help"=>self.actions.push(json!({"action":"url","url":"https://github.com/Kokorone/nightjar/blob/ios-port/ios/README.md"})),
-                _=>{}
+                Chosen::Shortcut(n)=>{
+                    if let Some(s)=self.launcher.shortcuts.data.get(n){
+                        self.actions.push(json!({
+                            "action":"shortcut","keys":s.keys}
+                        ));
+                    }
+                }
+                ,
+                Chosen::Add=>self.actions.push(json!({
+                    "action":"disconnect_shortcuts"}
+                )),
+                Chosen::Tile(id)=>match id {
+                    "overlay"=>{
+                        self.launcher.settings.overlay = !self.launcher.settings.overlay;
+                        let _=self.store.save_settings(&self.launcher.settings);
+                    }
+                    ,
+                    "microphone"=>{
+                        self.launcher.settings.microphone = !self.launcher.settings.microphone;
+                        self.actions.push(json!({
+                            "action":"microphone","enabled":self.launcher.settings.microphone}
+                        ));
+                    }
+                    ,
+                    "shortcuts"=>self.overlay_page="Shortcuts".into(),
+                    "native_page"=>{
+                        if let Some(id)=self.current_host && let Ok(c)=self.client(id){
+                            self.session_page=Some(session_page::Page::open(move||Ok(native::Api(c.detached())),Arc::new(||{
+                            }
+                            )));
+                            self.overlay_page="Session and graphics".into();
+                        }
+                    }
+                    ,
+                    "picture"=>self.center.tab=center::DrawerTab::Picture,
+                    "bitrate"=>{
+                    }
+                    ,
+                    "clipboard_send"|"clipboard_receive"|"reconnect"=>self.actions.push(json!({
+                        "action":id}
+                    )),
+                    "controller_settings"=>self.actions.push(json!({
+                        "action":"disconnect_settings"}
+                    )),
+                    "export_statistics"=>self.actions.push(json!({
+                        "action":"share_diagnostics"}
+                    )),
+                    "party_audio"=>{
+                        self.overlay_page="Party audio".into();
+                        self.party(None);
+                    }
+                    ,
+                    "suspend_game"|"resume_game"=>{
+                        if let Some(host)=self.current_host{
+                            let resume=id=="resume_game";
+                            self.task(host,move|c|{
+                                let s=if resume{
+                                    c.resume_game()}
+                                else{
+                                    c.suspend_game()}
+                                .map_err(|e|e.to_string())?;
+                                Ok(format!("Game state: {:?}",s))}
+                            );
+                        }
+                    }
+                    ,
+                    "save_clip"=>{
+                        if let Some(host)=self.current_host{
+                            self.task(host,|c|c.save_dvr_clip(None).map(|s|format!("Clip saved on PC: {s:?}")).map_err(|e|e.to_string()));
+                        }
+                    }
+                    ,
+                    "record"=>{
+                        if let Some(host)=self.current_host{
+                            self.task(host,|c|{
+                                use nightjar_core::http::native_api::dvr::RecordAction;
+                                let status=c.dvr_status().map_err(|e|e.to_string())?;
+                                let action=if status.recording{
+                                    RecordAction::Stop}
+                                else{
+                                    RecordAction::Start}
+                                ;
+                                c.dvr_record(action).map(|s|format!("Recording: {s:?}")).map_err(|e|e.to_string())}
+                            );
+                        }
+                    }
+                    ,
+                    "help"=>self.actions.push(json!({
+                        "action":"url","url":"https://github.com/Kokorone/nightjar/blob/ios-port/ios/README.md"}
+                    )),
+                    _=>{
+                    }
+                }
             }
-        }
         }
         if let Some(leave) = leave {
             match leave {
@@ -281,8 +384,12 @@ impl Shell {
                         self.session_page = None;
                     }
                 }
-                Leave::Disconnect => self.actions.push(json!({"action":"disconnect"})),
-                Leave::Exit(_) => self.actions.push(json!({"action":"quit_game"})),
+                Leave::Disconnect => self.actions.push(json!({
+                    "action":"disconnect"}
+                )),
+                Leave::Exit(_) => self.actions.push(json!({
+                    "action":"quit_game"}
+                )),
             }
         }
     }
@@ -294,7 +401,9 @@ impl Shell {
             self.launcher.settings.bitrate_kbps = kbps;
             let _ = self.store.save_settings(&self.launcher.settings);
             if self.has(Feature::RuntimeBitrate) {
-                self.actions.push(json!({"action":"bitrate","kbps":kbps}));
+                self.actions.push(json!({
+                    "action":"bitrate","kbps":kbps}
+                ));
             }
         }
     }

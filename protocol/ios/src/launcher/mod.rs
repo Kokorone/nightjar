@@ -52,6 +52,7 @@ pub struct Shell {
     party: Option<nightjar_core::http::native_api::party_audio::PartyAudioState>,
     party_error: Option<String>,
     party_busy: bool,
+    art_active: usize,
 }
 
 impl Shell {
@@ -176,6 +177,7 @@ impl Shell {
             party: None,
             party_error: None,
             party_busy: false,
+            art_active: 0,
         };
         shell.pads.mappings = shell.store.controller_mappings();
         for id in shell.hosts.list.iter().map(|h| h.id).collect::<Vec<_>>() {

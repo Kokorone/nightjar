@@ -1,8 +1,6 @@
 use crate::{NjBridge, media};
 use nightjar_core::hosts::IdentityStore;
-use nightjar_core::http::{
-    AppControl, AppRole, ClientIdentity, HostClient, LaunchRequest, PairResult,
-};
+use nightjar_core::http::{AppRole, ClientIdentity, HostClient, LaunchRequest, PairResult};
 use nightjar_core::sdp::{self, StreamConfig};
 use nightjar_core::session::{HostInfo, Interrupt, Session, SessionConfig};
 use serde_json::{Value, json};
@@ -45,7 +43,7 @@ pub fn execute(b: &NjBridge, r: Value) -> Result<Value, String> {
             "width":stream.width,"height":stream.height,"target_fps":stream.fps,"kbps":stream.bitrate_kbps,
             "codec":match session.outcome().negotiated_video_format {n if n&sdp::VIDEO_FORMAT_MASK_AV1!=0=>"AV1",n if n&sdp::VIDEO_FORMAT_MASK_H265!=0=>"HEVC",_=>"H.264"},
             "queue":stats.decode_queue_len,"video_drops":stats.video.frame_drops,"decoder_drops":stats.video.decoder_drops,
-            "packets":stats.video.packets_received,"recovered":stats.video.packets_recovered,"bytes":session.wire_bytes()}),
+            "packets":stats.video.packets_received,"recovered":stats.video.packets_recovered,"bytes":session.wire_bytes(),"microphone_available":session.microphone_available()}),
         );
     }
     if op == "microphone" {
@@ -87,7 +85,11 @@ pub fn execute(b: &NjBridge, r: Value) -> Result<Value, String> {
             .map_err(|e| e.to_string())?
             .with_device_name("Nightjar iOS");
         let path = pin_path(&directory, address, port as u16);
-        match fs::read_to_string(path) {
+        match r["server_certificate"]
+            .as_str()
+            .map(|p| Ok(p.to_owned()))
+            .unwrap_or_else(|| fs::read_to_string(path))
+        {
             Ok(pem) => {
                 client = client
                     .with_server_certificate_pem(&pem)
@@ -181,7 +183,7 @@ pub fn execute(b: &NjBridge, r: Value) -> Result<Value, String> {
             .map_err(|e| e.to_string())?;
         let games: Vec<_> = apps
             .into_iter()
-            .filter(|a| a.control == AppControl::None && a.role(false) == AppRole::Stream)
+            .filter(|a| !a.is_control_action())
             .map(|a| json!({"id": a.id, "uuid": a.uuid, "name": a.name}))
             .collect();
         return Ok(json!(games));
@@ -201,9 +203,9 @@ pub fn execute(b: &NjBridge, r: Value) -> Result<Value, String> {
         .map_err(|e| e.to_string())?;
     let target = apps
         .iter()
-        .find(|a| a.id == id && a.control == AppControl::None && a.role(false) == AppRole::Stream)
+        .find(|a| a.id == id && !a.is_control_action())
         .ok_or("This game is no longer in the PC's app list")?;
-    if info.current_game != 0 && info.current_game != id {
+    if target.role(false) == AppRole::Stream && info.current_game != 0 && info.current_game != id {
         return Err("Another game is running. Quit it on the PC before starting this one.".into());
     }
     if r["resume_only"].as_bool().unwrap_or(false) && info.current_game != id {
@@ -268,6 +270,7 @@ pub fn execute(b: &NjBridge, r: Value) -> Result<Value, String> {
     let request = LaunchRequest {
         app_id: id,
         app_uuid: target.uuid.clone(),
+        role: target.role(false),
         ri_key: key,
         ri_key_id: key_id,
         gamepad_mask: 1,
@@ -317,7 +320,8 @@ pub fn execute(b: &NjBridge, r: Value) -> Result<Value, String> {
         stream,
         network_grace: Duration::from_millis(settings.network_grace_ms as u64),
         network_priority: settings.network_priority,
-        input_only: r["input_only"].as_bool().unwrap_or(false),
+        input_only: r["input_only"].as_bool().unwrap_or(false)
+            || target.role(false) == AppRole::InputOnly,
         decode_queue_bound: 3,
         ..Default::default()
     };

@@ -29,14 +29,24 @@ jobs:
         run: |
           cd protocol
           cargo test --locked -p nightjar-ios
+          cargo test --locked -p nightjar-core video::apple::tests
           cd ..
           python3 -m unittest discover -s ios/tests -v
           clang -std=c11 -Wall -Wextra -Werror ios/tests/annexb.c -o "$RUNNER_TEMP/annexb-test"
           "$RUNNER_TEMP/annexb-test"
+          clang -std=c11 -Wall -Wextra -Werror ios/tests/keyboard.c -o "$RUNNER_TEMP/keyboard-test"
+          "$RUNNER_TEMP/keyboard-test"
       - name: Build unsigned device IPA
         run: bash ios/build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: Nightjar-iOS-unsigned
           path: ios/build/Nightjar-unsigned.ipa
+          if-no-files-found: error
+      - name: Launch the native Metal UI in iOS Simulator
+        run: bash ios/smoke.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nightjar-iOS-simulator-preview
+          path: ios/build/simulator-launcher.png
           if-no-files-found: error

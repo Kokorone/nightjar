@@ -1,5 +1,7 @@
 use super::*;
 use std::ffi::{CStr, c_char, c_void};
+#[cfg(test)]
+mod tests;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -199,8 +201,8 @@ pub unsafe extern "C" fn nj_ui_pad(
         ly.saturating_neg(),
         rx,
         ry.saturating_neg(),
-        i16::from(lt) * 128,
-        i16::from(rt) * 128,
+        (u32::from(lt) * 32767 / 255) as i16,
+        (u32::from(rt) * 32767 / 255) as i16,
     ];
     shell.pads.pads.retain(|p| mask & (1 << p.index) != 0);
     let brand = if name.contains("DualSense") || name.contains("DualShock") {

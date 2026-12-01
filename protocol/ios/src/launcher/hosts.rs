@@ -7,7 +7,7 @@ use nightjar_desktop_ui::hosts_model::{Apps, Art, Reach};
 pub(super) enum Answer {
     Refresh(u64, Result<Box<Snapshot>, String>),
     Pair(u64, Result<String, String>),
-    Art(u64, i32, String, Result<Vec<u8>, String>),
+    Art(u64, i32, String, Result<Box<Cover>, String>),
     Done(u64, Result<String, String>),
     Command(Result<Box<Command>, String>),
     Party(Result<Box<nightjar_core::http::native_api::party_audio::PartyAudioState>, String>),
@@ -33,6 +33,11 @@ pub(super) struct Snapshot {
     pub native: Option<NativeCapabilities>,
     pub library: Option<NativeLibrary>,
     pub session: Option<nightjar_core::http::native_api::session::Session>,
+}
+pub(super) struct Cover {
+    image: egui::ColorImage,
+    ambient: egui::ColorImage,
+    prepared: nightjar_desktop_ui::ambient::PreparedCover,
 }
 
 impl Shell {
@@ -146,12 +151,16 @@ impl Shell {
     }
 
     pub(super) fn art(&mut self, id: u64, app: i32, version: String) {
+        // Requests beyond four are asked again next UI frame, without spawning more workers.
+        if self.art_active >= 4 {
+            return;
+        }
         let Some(h) = self.hosts.get_mut(id) else {
             return;
         };
-        if h.begin_art(app, &version).is_none() {
+        let Some(version) = h.begin_art(app, &version) else {
             return;
-        }
+        };
         let unique = h.record.unique_id.clone();
         let path = self.store.art_path(&unique, app, &version);
         let client = match self.client(id) {
@@ -159,6 +168,7 @@ impl Shell {
             Err(_) => return,
         };
         let tx = self.tx.clone();
+        self.art_active += 1;
         std::thread::spawn(move || {
             let result = std::fs::read(&path)
                 .map_err(|e| e.to_string())
@@ -169,6 +179,23 @@ impl Shell {
                     }
                     let _ = std::fs::write(path, &data);
                     Ok(data)
+                })
+                .and_then(|data| {
+                    let image = image::load_from_memory(&data)
+                        .map_err(|e| e.to_string())?
+                        .resize(640, 960, image::imageops::FilterType::Triangle)
+                        .to_rgba8();
+                    let image = egui::ColorImage::from_rgba_unmultiplied(
+                        [image.width() as usize, image.height() as usize],
+                        image.as_raw(),
+                    );
+                    let ambient = nightjar_desktop_ui::ambient::bake(&image);
+                    let prepared = nightjar_desktop_ui::ambient::PreparedCover::from_cover(&image);
+                    Ok(Box::new(Cover {
+                        image,
+                        ambient,
+                        prepared,
+                    }))
                 });
             let _ = tx.send(Answer::Art(id, app, version, result));
         });
@@ -264,25 +291,42 @@ impl Shell {
                     Err(error) => self.launcher.message("Pairing failed", error),
                 },
                 Answer::Art(id, app, version, result) => {
-                    let art = match result
-                        .and_then(|data| image::load_from_memory(&data).map_err(|e| e.to_string()))
+                    self.art_active = self.art_active.saturating_sub(1);
+                    if let Some(h) = self
+                        .hosts
+                        .get_mut(id)
+                        .filter(|h| h.art_versions.get(&app) == Some(&version))
                     {
-                        Ok(image) => {
-                            let image = image
-                                .resize(640, 960, image::imageops::FilterType::Triangle)
-                                .to_rgba8();
-                            let size = [image.width() as usize, image.height() as usize];
-                            let color =
-                                egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
-                            Art::Ready(self.ctx.load_texture(
-                                format!("cover-{id}-{app}-{version}"),
-                                color,
-                                egui::TextureOptions::LINEAR,
-                            ))
-                        }
-                        Err(_) => Art::Missing,
-                    };
-                    if let Some(h) = self.hosts.get_mut(id) {
+                        let art = match result {
+                            Ok(cover) => {
+                                let Cover {
+                                    image,
+                                    ambient,
+                                    prepared,
+                                } = *cover;
+                                Arc::make_mut(&mut h.ambient_glow)
+                                    .insert(app, nightjar_desktop_ui::ambient::glow_of(&ambient));
+                                let amb = self.ctx.load_texture(
+                                    format!("ambient-{id}-{app}"),
+                                    ambient,
+                                    egui::TextureOptions::LINEAR,
+                                );
+                                let art = self.ctx.load_texture(
+                                    format!("cover-{id}-{app}-{version}"),
+                                    image,
+                                    egui::TextureOptions::LINEAR,
+                                );
+                                nightjar_desktop_ui::ambient::register_prepared(
+                                    &self.ctx,
+                                    Some(art.id()),
+                                    Some(amb.id()),
+                                    prepared,
+                                );
+                                Arc::make_mut(&mut h.ambient).insert(app, amb);
+                                Art::Ready(art)
+                            }
+                            Err(_) => Art::Missing,
+                        };
                         Arc::make_mut(&mut h.art).insert(app, art);
                     }
                 }

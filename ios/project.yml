@@ -11,11 +11,13 @@ settings:
     CODE_SIGNING_ALLOWED: NO
     ENABLE_BITCODE: NO
     TARGETED_DEVICE_FAMILY: '1,2'
+    NIGHTJAR_RUST_LIBRARY: '$(SRCROOT)/../protocol/target/aarch64-apple-ios/release'
+    NIGHTJAR_OPUS_ROOT: '$(SRCROOT)/build/opus-device'
     HEADER_SEARCH_PATHS:
-      - '$(SRCROOT)/build/opus/include/opus'
+      - '$(NIGHTJAR_OPUS_ROOT)/include/opus'
     LIBRARY_SEARCH_PATHS:
-      - '$(SRCROOT)/../protocol/target/aarch64-apple-ios/release'
-      - '$(SRCROOT)/build/opus/lib'
+      - '$(NIGHTJAR_RUST_LIBRARY)'
+      - '$(NIGHTJAR_OPUS_ROOT)/lib'
     OTHER_LDFLAGS:
       - '-lnightjar_ios'
       - '-lopus'

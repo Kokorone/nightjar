@@ -42,6 +42,10 @@
 @property(nonatomic) CFTimeInterval lastStatsTime;
 @property(nonatomic) CFTimeInterval touchTime;
 @property(nonatomic) uint64_t uploadHost;
+@property(nonatomic, strong)
+    NSMutableDictionary<NSNumber *, CHHapticEngine *> *hapticEngines;
+@property(nonatomic, strong)
+    NSMutableDictionary<NSNumber *, id<CHHapticPatternPlayer>> *hapticPlayers;
 - (void)handleEngine:(NSDictionary *)event;
 @end
 
@@ -418,7 +422,8 @@ static void engineEvent(void *c, const char *text) {
       @"op" : @"open",
       @"address" : plan[@"address"],
       @"port" : @([plan[@"port"] integerValue] ?: 47989),
-      @"directory" : self.directory
+      @"directory" : self.directory,
+      @"server_certificate" : plan[@"server_certificate"] ?: NSNull.null
     }];
     if ([reply[@"ok"] boolValue] && !atomic_load(&self->_cancelRequested))
       reply = [self request:r];
@@ -488,6 +493,59 @@ static void engineEvent(void *c, const char *text) {
   });
 }
 - (void)handleEngine:(NSDictionary *)e {
+  if (e[@"led"]) {
+    NSUInteger slot = [e[@"led"] unsignedIntegerValue];
+    NSArray<GCController *> *pads = GCController.controllers;
+    if (slot < pads.count)
+      pads[slot].light.color =
+          [[GCColor alloc] initWithRed:[e[@"r"] floatValue] / 255
+                                 green:[e[@"g"] floatValue] / 255
+                                  blue:[e[@"b"] floatValue] / 255];
+  }
+  if (e[@"rumble"]) {
+    NSUInteger slot = [e[@"rumble"] unsignedIntegerValue];
+    NSArray<GCController *> *pads = GCController.controllers;
+    if (slot < pads.count) {
+      if (!self.hapticEngines) {
+        self.hapticEngines = [NSMutableDictionary dictionary];
+        self.hapticPlayers = [NSMutableDictionary dictionary];
+      }
+      NSNumber *key = @(slot);
+      CHHapticEngine *engine = self.hapticEngines[key];
+      if (!engine) {
+        engine = [pads[slot].haptics
+            createEngineWithLocality:GCHapticsLocalityDefault];
+        if (engine)
+          self.hapticEngines[key] = engine;
+      }
+      [self.hapticPlayers[key] stopAtTime:0 error:nil];
+      float intensity =
+          MAX([e[@"low"] floatValue], [e[@"high"] floatValue]) / 65535;
+      if (engine && intensity > 0 && [engine startAndReturnError:nil]) {
+        CHHapticEventParameter *strength = [[CHHapticEventParameter alloc]
+            initWithParameterID:CHHapticEventParameterIDHapticIntensity
+                          value:intensity];
+        CHHapticEventParameter *sharp = [[CHHapticEventParameter alloc]
+            initWithParameterID:CHHapticEventParameterIDHapticSharpness
+                          value:[e[@"high"] floatValue] / 65535];
+        CHHapticEvent *event = [[CHHapticEvent alloc]
+            initWithEventType:CHHapticEventTypeHapticContinuous
+                   parameters:@[ strength, sharp ]
+                 relativeTime:0
+                     duration:1.0];
+        CHHapticPattern *pattern =
+            [[CHHapticPattern alloc] initWithEvents:@[ event ]
+                                         parameters:@[]
+                                              error:nil];
+        id<CHHapticPatternPlayer> player =
+            [engine createPlayerWithPattern:pattern error:nil];
+        if (player) {
+          self.hapticPlayers[key] = player;
+          [player startAtTime:0 error:nil];
+        }
+      }
+    }
+  }
   if (e[@"stage"] && !self.stopping)
     self.status.text = [@"Connecting: " stringByAppendingString:e[@"stage"]];
   if (e[@"terminated"] && self.running && !self.stopping) {
