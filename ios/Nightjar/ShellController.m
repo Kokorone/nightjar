@@ -1,0 +1,818 @@
+#import "ShellController.h"
+#import "LauncherView.h"
+#import "Media.h"
+#import <GameController/GameController.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <stdatomic.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+@interface NJRootController () <NSNetServiceBrowserDelegate,
+                                NSNetServiceDelegate, UIDocumentPickerDelegate,
+                                UITextFieldDelegate> {
+  _Atomic(bool) _cancelRequested;
+}
+@property(nonatomic) NjBridge *bridge;
+@property(nonatomic, strong) NJMedia *media;
+@property(nonatomic, strong) NJLauncherView *launcher;
+@property(nonatomic, strong) dispatch_queue_t worker;
+@property(nonatomic, strong) NSNetServiceBrowser *browser;
+@property(nonatomic, strong) NSMutableArray *services;
+@property(nonatomic, strong) NSDictionary *launchPlan;
+@property(nonatomic, strong) UIButton *menu;
+@property(nonatomic, strong) UILabel *status;
+@property(nonatomic, strong) UITextField *keyboard;
+@property(nonatomic, strong) GCVirtualController *virtualController;
+@property(nonatomic, strong) CADisplayLink *controllers;
+@property(nonatomic, strong) NSTimer *statistics;
+@property(nonatomic, copy) NSString *directory;
+@property(nonatomic, copy) NSString *downloads;
+@property(nonatomic) BOOL running;
+@property(nonatomic) BOOL menuOpen;
+@property(nonatomic) BOOL stopping;
+@property(nonatomic) BOOL userStopped;
+@property(nonatomic) NSUInteger attempts;
+@property(nonatomic) uint32_t lastButtons;
+@property(nonatomic) uint64_t lastFrames;
+@property(nonatomic) CFTimeInterval lastStatsTime;
+@property(nonatomic) CFTimeInterval touchTime;
+@property(nonatomic) uint64_t uploadHost;
+@end
+
+static NJRootController *root(void *c) {
+  return (__bridge NJRootController *)c;
+}
+static int32_t setupVideo(void *c, uint32_t f, int32_t w, int32_t h) {
+  return [root(c).media setupVideo:f width:w height:h];
+}
+static int32_t submitVideo(void *c, const uint8_t *p, size_t n) {
+  return [root(c).media video:p length:n];
+}
+static int32_t setupAudio(void *c, uint32_t rate, uint8_t ch, uint8_t streams,
+                          uint8_t coupled, const uint8_t *map,
+                          uint32_t samples) {
+  return [root(c).media setupAudio:rate
+                          channels:ch
+                           streams:streams
+                           coupled:coupled
+                           mapping:map
+                           samples:samples];
+}
+static void submitAudio(void *c, const uint8_t *p, size_t n) {
+  [root(c).media audio:p length:n];
+}
+static void stopMedia(void *c) { [root(c).media stop]; }
+static void engineEvent(void *c, const char *text) {
+  NSDictionary *e = [NSJSONSerialization
+      JSONObjectWithData:[[NSString stringWithUTF8String:text]
+                             dataUsingEncoding:NSUTF8StringEncoding]
+                 options:0
+                   error:nil];
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [root(c) handleEngine:e];
+  });
+}
+
+@implementation NJRootController
+- (BOOL)prefersStatusBarHidden {
+  return YES;
+}
+- (BOOL)prefersHomeIndicatorAutoHidden {
+  return self.running;
+}
+- (void)viewDidLoad {
+  [super viewDidLoad];
+  atomic_init(&_cancelRequested, false);
+  self.view.backgroundColor = [UIColor colorWithWhite:0.025 alpha:1];
+  self.worker = dispatch_queue_create("Nightjar.engine-operations",
+                                      DISPATCH_QUEUE_SERIAL);
+  self.media = [NJMedia new];
+  NjCallbacks callbacks = {
+      (__bridge void *)self, setupVideo, submitVideo, setupAudio,
+      submitAudio,           stopMedia,  engineEvent};
+  self.bridge = nj_new(callbacks);
+  NSURL *support = [NSFileManager.defaultManager
+                       URLsForDirectory:NSApplicationSupportDirectory
+                              inDomains:NSUserDomainMask]
+                       .firstObject;
+  self.directory = [support.path stringByAppendingPathComponent:@"Nightjar"];
+  [NSFileManager.defaultManager createDirectoryAtPath:self.directory
+                          withIntermediateDirectories:YES
+                                           attributes:nil
+                                                error:nil];
+  [[NSURL fileURLWithPath:self.directory]
+      setResourceValue:@YES
+                forKey:NSURLIsExcludedFromBackupKey
+                 error:nil];
+  NSString *documents =
+      [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
+                                           inDomains:NSUserDomainMask]
+          .firstObject.path;
+  self.downloads = [documents stringByAppendingPathComponent:@"Downloads"];
+  [NSFileManager.defaultManager createDirectoryAtPath:self.downloads
+                          withIntermediateDirectories:YES
+                                           attributes:nil
+                                                error:nil];
+  self.media.videoView.frame = self.view.bounds;
+  self.media.videoView.autoresizingMask =
+      UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+  [self.view addSubview:self.media.videoView];
+  self.launcher =
+      [[NJLauncherView alloc] initWithFrame:self.view.bounds
+                                     device:MTLCreateSystemDefaultDevice()];
+  self.launcher.translatesAutoresizingMaskIntoConstraints = NO;
+  [self.view addSubview:self.launcher];
+  [NSLayoutConstraint activateConstraints:@[
+    [self.launcher.leadingAnchor
+        constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor],
+    [self.launcher.trailingAnchor
+        constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor],
+    [self.launcher.topAnchor
+        constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+    [self.launcher.bottomAnchor
+        constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor]
+  ]];
+  self.launcher.shell = nj_ui_new(self.directory.UTF8String);
+  __weak NJRootController *weak = self;
+  self.launcher.actions = ^(NSDictionary *f) {
+    [weak actions:f];
+  };
+  self.launcher.streamInput = ^BOOL(NSDictionary *v) {
+    return [weak streamInput:v];
+  };
+  [self.launcher
+      send:@{@"type" : @"languages", @"values" : NSLocale.preferredLanguages}];
+  [self.launcher send:@{@"type" : @"downloads", @"directory" : self.downloads}];
+  [self.launcher send:@{
+    @"type" : @"appearance",
+    @"light" :
+        @(self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleLight)
+  }];
+  UIScreen *screen = UIScreen.mainScreen;
+  [self.launcher send:@{
+    @"type" : @"display",
+    @"width" :
+        @(MAX(screen.nativeBounds.size.width, screen.nativeBounds.size.height)),
+    @"height" :
+        @(MIN(screen.nativeBounds.size.width, screen.nativeBounds.size.height)),
+    @"hz" : @(screen.maximumFramesPerSecond),
+    @"hdr" : @(([NJMedia supportedFormats] & 0x200) != 0)
+  }];
+  NSString *oldHost =
+      [NSUserDefaults.standardUserDefaults stringForKey:@"host"];
+  if (oldHost.length)
+    [self.launcher send:@{
+      @"type" : @"host",
+      @"address" : oldHost,
+      @"port" : @([[NSUserDefaults.standardUserDefaults stringForKey:@"port"]
+                      integerValue]
+                      ?: 47989),
+      @"name" : oldHost
+    }];
+  self.menu = [UIButton buttonWithType:UIButtonTypeSystem];
+  [self.menu setTitle:@"•••" forState:UIControlStateNormal];
+  self.menu.backgroundColor = [UIColor colorWithWhite:0.04 alpha:0.8];
+  self.menu.layer.cornerRadius = 12;
+  self.menu.tintColor = UIColor.whiteColor;
+  [self.menu addTarget:self
+                action:@selector(openMenu)
+      forControlEvents:UIControlEventTouchUpInside];
+  self.menu.hidden = YES;
+  [self.view addSubview:self.menu];
+  self.status = [UILabel new];
+  self.status.textColor = UIColor.whiteColor;
+  self.status.textAlignment = NSTextAlignmentCenter;
+  self.status.numberOfLines = 0;
+  self.status.hidden = YES;
+  self.status.backgroundColor = [UIColor colorWithWhite:0.03 alpha:0.9];
+  self.status.layer.cornerRadius = 12;
+  self.status.clipsToBounds = YES;
+  [self.view addSubview:self.status];
+  self.keyboard = [UITextField new];
+  self.keyboard.borderStyle = UITextBorderStyleRoundedRect;
+  self.keyboard.placeholder = @"Type on your PC";
+  self.keyboard.autocorrectionType = UITextAutocorrectionTypeNo;
+  self.keyboard.autocapitalizationType = UITextAutocapitalizationTypeNone;
+  self.keyboard.hidden = YES;
+  self.keyboard.delegate = self;
+  [self.keyboard addTarget:self
+                    action:@selector(typed:)
+          forControlEvents:UIControlEventEditingChanged];
+  [self.view addSubview:self.keyboard];
+  self.services = [NSMutableArray array];
+  self.controllers =
+      [CADisplayLink displayLinkWithTarget:self
+                                  selector:@selector(pollControllers)];
+  self.controllers.preferredFramesPerSecond = 60;
+  [self.controllers addToRunLoop:NSRunLoop.mainRunLoop
+                         forMode:NSRunLoopCommonModes];
+  self.statistics = [NSTimer scheduledTimerWithTimeInterval:0.5
+                                                     target:self
+                                                   selector:@selector(readStats)
+                                                   userInfo:nil
+                                                    repeats:YES];
+  self.media.microphonePacket = ^(NSData *packet) {
+    NJRootController *s = weak;
+    if (!s || !s.running || s.stopping)
+      return;
+    NSMutableArray *bytes = [NSMutableArray arrayWithCapacity:packet.length];
+    const uint8_t *p = packet.bytes;
+    for (NSUInteger i = 0; i < packet.length; i++)
+      [bytes addObject:@(p[i])];
+    dispatch_async(s.worker, ^{
+      if (!atomic_load(&s->_cancelRequested))
+        [s request:@{@"op" : @"microphone", @"bytes" : bytes}];
+    });
+  };
+  [NSNotificationCenter.defaultCenter
+      addObserver:self
+         selector:@selector(background)
+             name:UIApplicationDidEnterBackgroundNotification
+           object:nil];
+  [NSNotificationCenter.defaultCenter
+      addObserver:self
+         selector:@selector(audioInterrupted:)
+             name:AVAudioSessionInterruptionNotification
+           object:nil];
+  [self setupHardwareInput];
+}
+- (void)viewDidLayoutSubviews {
+  [super viewDidLayoutSubviews];
+  CGRect safe =
+      UIEdgeInsetsInsetRect(self.view.bounds, self.view.safeAreaInsets);
+  self.menu.frame =
+      CGRectMake(CGRectGetMaxX(safe) - 50, CGRectGetMinY(safe) + 8, 42, 36);
+  self.status.frame =
+      CGRectMake(CGRectGetMidX(safe) - 160, CGRectGetMidY(safe) - 40, 320, 80);
+  self.keyboard.frame = CGRectMake(safe.origin.x + 12, safe.origin.y + 55,
+                                   MIN(safe.size.width - 24, 500), 44);
+}
+- (NSDictionary *)request:(NSDictionary *)v {
+  NSString *j = [[NSString alloc]
+      initWithData:[NSJSONSerialization dataWithJSONObject:v
+                                                   options:0
+                                                     error:nil]
+          encoding:NSUTF8StringEncoding];
+  char *p = nj_request(self.bridge, j.UTF8String);
+  NSData *data = [NSData dataWithBytes:p length:strlen(p)];
+  nj_string_free(p);
+  return [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+}
+- (void)input:(NSDictionary *)v {
+  NSString *j = [[NSString alloc]
+      initWithData:[NSJSONSerialization dataWithJSONObject:v
+                                                   options:0
+                                                     error:nil]
+          encoding:NSUTF8StringEncoding];
+  nj_input(self.bridge, j.UTF8String);
+}
+- (void)message:(NSString *)title body:(NSString *)body {
+  if (self.running) {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title ?: @"Nightjar"
+        message:body ?: @"Request failed" preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    if (!self.presentedViewController) [self presentViewController:alert animated:YES completion:nil];
+    return;
+  }
+  [self.launcher send:@{
+    @"type" : @"message",
+    @"title" : title ?: @"Nightjar",
+    @"body" : body ?: @"Request failed"
+  }];
+}
+- (void)actions:(NSDictionary *)frame {
+  self.menuOpen = [frame[@"menu"] boolValue];
+  if ([frame[@"copy"] isKindOfClass:NSString.class])
+    UIPasteboard.generalPasteboard.string = frame[@"copy"];
+  for (NSString *url in frame[@"urls"])
+    [self openURL:url];
+  for (NSDictionary *a in frame[@"actions"]) {
+    NSString *s = a[@"action"];
+    if ([s isEqual:@"launch"]) {
+      self.attempts = 0;
+      [self start:a];
+    } else if ([s isEqual:@"discover"])
+      [self discover];
+    else if ([s isEqual:@"url"])
+      [self openURL:a[@"url"]];
+    else if ([s isEqual:@"paste_host"]) {
+      NSString *t = UIPasteboard.generalPasteboard.string;
+      if (t.length)
+        [self.launcher send:@{
+          @"type" : @"host",
+          @"address" : t,
+          @"name" : t,
+          @"port" : @47989
+        }];
+    } else if ([s isEqual:@"disconnect"])
+      [self disconnect];
+    else if ([s isEqual:@"reconnect"]) {
+      NSDictionary *p = self.launchPlan;
+      [self stopThen:^{
+        [self start:p];
+      }];
+    } else if ([s isEqual:@"disconnect_settings"])
+      [self stopThen:^{
+        [self.launcher send:@{@"type" : @"settings"}];
+      }];
+    else if ([s isEqual:@"keyboard"]) {
+      self.keyboard.hidden = !self.keyboard.hidden;
+      if (!self.keyboard.hidden)
+        [self.keyboard becomeFirstResponder];
+      else
+        [self.keyboard resignFirstResponder];
+    } else if ([s isEqual:@"touch_controls"])
+      [self toggleVirtualController];
+    else if ([s isEqual:@"mute"])
+      [self.media setMuted:[a[@"value"] boolValue]];
+    else if ([s isEqual:@"microphone"])
+      [self.media setMicrophoneEnabled:YES];
+    else if ([s isEqual:@"video_fit"]) {
+      AVSampleBufferDisplayLayer *layer =
+          (AVSampleBufferDisplayLayer *)self.media.videoView.layer;
+      layer.videoGravity =
+          [layer.videoGravity isEqual:AVLayerVideoGravityResizeAspect]
+              ? AVLayerVideoGravityResizeAspectFill
+              : AVLayerVideoGravityResizeAspect;
+    } else if ([s isEqual:@"bitrate"])
+      [self hostRequest:@{@"op" : @"bitrate", @"kbps" : a[@"kbps"]}
+                  title:@"Bitrate"];
+    else if ([s isEqual:@"clipboard_send"])
+      [self hostRequest:@{
+        @"op" : @"clipboard_send",
+        @"text" : UIPasteboard.generalPasteboard.string ?: @""
+      }
+                  title:@"Clipboard"];
+    else if ([s isEqual:@"clipboard_receive"]) {
+      dispatch_async(self.worker, ^{
+        NSDictionary *r = [self request:@{@"op" : @"clipboard_receive"}];
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if ([r[@"ok"] boolValue])
+            UIPasteboard.generalPasteboard.string = r[@"value"];
+          else
+            [self message:@"Clipboard" body:r[@"error"]];
+        });
+      });
+    } else if ([s isEqual:@"quit_game"])
+      [self confirmQuit];
+    else if ([s isEqual:@"choose_files"] || [s isEqual:@"choose_folder_file"]) {
+      self.uploadHost = [a[@"host"] unsignedLongLongValue];
+      UIDocumentPickerViewController *p =
+          [[UIDocumentPickerViewController alloc]
+              initForOpeningContentTypes:@[ UTTypeItem ]
+                                  asCopy:YES];
+      p.allowsMultipleSelection = self.uploadHost == 0;
+      p.delegate = self;
+      [self presentViewController:p animated:YES completion:nil];
+    } else if ([s isEqual:@"share_diagnostics"])
+      [self shareDiagnostics];
+    else if ([s isEqual:@"wake"])
+      [self wake:a];
+    else if ([s isEqual:@"host_panel"])
+      [self hostRequest:@{@"op" : @"host", @"panel" : a[@"panel"]}
+                  title:a[@"panel"]];
+  }
+}
+- (void)start:(NSDictionary *)plan {
+  if (self.running || self.stopping)
+    return;
+  self.launchPlan = plan;
+  self.userStopped = NO;
+  atomic_store(&_cancelRequested, false);
+  [self.media applySettings:plan[@"settings"]];
+  self.running = YES;
+  self.menu.hidden = NO;
+  self.status.hidden = NO;
+  self.status.text = @"Connecting to your PC…";
+  [self.launcher send:@{@"type" : @"stream", @"running" : @YES}];
+  UIApplication.sharedApplication.idleTimerDisabled = YES;
+  NSMutableDictionary *r = [plan mutableCopy];
+  r[@"op"] = @"start";
+  r[@"decoder_formats"] = @([NJMedia supportedFormats]);
+  dispatch_async(self.worker, ^{
+    NSDictionary *reply = [self request:@{
+      @"op" : @"open",
+      @"address" : plan[@"address"],
+      @"port" : @([plan[@"port"] integerValue] ?: 47989),
+      @"directory" : self.directory
+    }];
+    if ([reply[@"ok"] boolValue] && !atomic_load(&self->_cancelRequested))
+      reply = [self request:r];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      self.status.hidden = YES;
+      if (self.stopping)
+        return;
+      if (![reply[@"ok"] boolValue]) {
+        [self stopThen:^{
+          [self message:@"Stream could not start" body:reply[@"error"]];
+        }];
+      } else {
+        self.lastFrames = 0;
+        self.lastStatsTime = CACurrentMediaTime();
+        if ([plan[@"settings"][@"microphone"] boolValue])
+          [self.media setMicrophoneEnabled:YES];
+      }
+    });
+  });
+}
+- (void)openMenu {
+  [self.launcher send:@{@"type" : @"menu"}];
+}
+- (BOOL)streamInput:(NSDictionary *)v {
+  if (!self.running || self.menuOpen)
+    return NO;
+  NSString *phase = v[@"phase"];
+  if ([phase isEqual:@"start"])
+    self.touchTime = CACurrentMediaTime();
+  if ([phase isEqual:@"move"])
+    nj_mouse(self.bridge, [v[@"dx"] doubleValue] * 2,
+             [v[@"dy"] doubleValue] * 2);
+  if ([phase isEqual:@"end"] && CACurrentMediaTime() - self.touchTime < 0.3) {
+    uint8_t b = [v[@"count"] integerValue] > 1 ? 3 : 1;
+    nj_button(self.bridge, b, true);
+    nj_button(self.bridge, b, false);
+  }
+  return YES;
+}
+- (void)disconnect {
+  self.userStopped = YES;
+  [self stopThen:nil];
+}
+- (void)stopThen:(void (^)(void))then {
+  if (self.stopping)
+    return;
+  self.stopping = YES;
+  atomic_store(&_cancelRequested, true);
+  nj_cancel(self.bridge);
+  [self.media setMicrophoneEnabled:NO];
+  dispatch_async(self.worker, ^{
+    [self request:@{@"op" : @"stop"}];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      self.running = NO;
+      self.stopping = NO;
+      self.menu.hidden = YES;
+      self.status.hidden = YES;
+      self.keyboard.hidden = YES;
+      [self.keyboard resignFirstResponder];
+      [self.virtualController disconnect];
+      self.virtualController = nil;
+      UIApplication.sharedApplication.idleTimerDisabled = NO;
+      [self.launcher send:@{@"type" : @"stream", @"running" : @NO}];
+      if (then)
+        then();
+    });
+  });
+}
+- (void)handleEngine:(NSDictionary *)e {
+  if (e[@"stage"] && !self.stopping)
+    self.status.text = [@"Connecting: " stringByAppendingString:e[@"stage"]];
+  if (e[@"terminated"] && self.running && !self.stopping) {
+    BOOL retry = !self.userStopped &&
+                 [self.launchPlan[@"settings"][@"auto_reconnect"] boolValue] &&
+                 self.attempts < 5;
+    [self stopThen:^{
+      if (retry) {
+        self.attempts++;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
+                       dispatch_get_main_queue(), ^{
+                         if (!self.userStopped) {
+                           NSMutableDictionary *resume = [self.launchPlan mutableCopy];
+                           resume[@"resume_only"] = @YES;
+                           [self start:resume];
+                         }
+                       });
+      } else
+        [self message:@"Stream ended"
+                 body:[NSString stringWithFormat:@"Connection ended (%@).",
+                                                 e[@"terminated"]]];
+    }];
+  }
+}
+- (void)readStats {
+  if (!self.running || self.stopping)
+    return;
+  dispatch_async(self.worker, ^{
+    NSDictionary *r = [self request:@{@"op" : @"stats"}];
+    if (![r[@"ok"] boolValue])
+      return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      NSMutableDictionary *v = [r[@"value"] mutableCopy];
+      uint64_t f = [v[@"frames"] unsignedLongLongValue];
+      CFTimeInterval now = CACurrentMediaTime();
+      v[@"fps"] = @((uint64_t)llround((f - self.lastFrames) /
+                                      MAX(0.1, now - self.lastStatsTime)));
+      self.lastFrames = f;
+      self.lastStatsTime = now;
+      [self.launcher send:v];
+    });
+  });
+}
+- (void)hostRequest:(NSDictionary *)r title:(NSString *)title {
+  dispatch_async(self.worker, ^{
+    NSDictionary *reply = [self request:r];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (![reply[@"ok"] boolValue]) {
+        [self message:title body:reply[@"error"]];
+        return;
+      }
+      if ([r[@"op"] isEqual:@"host"]) {
+        NSString *t = [[NSString alloc]
+            initWithData:[NSJSONSerialization
+                             dataWithJSONObject:reply[@"value"]
+                                        options:NSJSONWritingPrettyPrinted
+                                          error:nil]
+                encoding:NSUTF8StringEncoding];
+        [self message:title body:t];
+      }
+    });
+  });
+}
+- (void)confirmQuit {
+  UIAlertController *a = [UIAlertController
+      alertControllerWithTitle:@"Quit game?"
+                       message:@"This closes the running game on your PC."
+                preferredStyle:UIAlertControllerStyleAlert];
+  [a addAction:[UIAlertAction actionWithTitle:@"Cancel"
+                                        style:UIAlertActionStyleCancel
+                                      handler:nil]];
+  [a addAction:[UIAlertAction
+                   actionWithTitle:@"Quit game"
+                             style:UIAlertActionStyleDestructive
+                           handler:^(UIAlertAction *action) {
+                             dispatch_async(self.worker, ^{
+                               [self request:@{@"op" : @"quit"}];
+                               dispatch_async(dispatch_get_main_queue(), ^{
+                                 [self disconnect];
+                               });
+                             });
+                           }]];
+  [self presentViewController:a animated:YES completion:nil];
+}
+- (void)openURL:(NSString *)url {
+  NSURL *t = [NSURL URLWithString:url];
+  if (t)
+    [UIApplication.sharedApplication openURL:t
+                                     options:@{}
+                           completionHandler:nil];
+}
+- (void)discover {
+  if (self.browser)
+    [self.browser stop];
+  self.browser = [NSNetServiceBrowser new];
+  self.browser.delegate = self;
+  [self.browser searchForServicesOfType:@"_nvstream._tcp." inDomain:@"local."];
+}
+- (void)netServiceBrowser:(NSNetServiceBrowser *)browser
+           didFindService:(NSNetService *)service
+               moreComing:(BOOL)more {
+  [self.services addObject:service];
+  service.delegate = self;
+  [service resolveWithTimeout:5];
+}
+- (void)netServiceDidResolveAddress:(NSNetService *)service {
+  NSString *address = nil;
+  for (NSData *data in service.addresses) {
+    const struct sockaddr *sa = data.bytes;
+    char host[NI_MAXHOST];
+    if (getnameinfo(sa, (socklen_t)data.length, host, sizeof(host), NULL, 0,
+                    NI_NUMERICHOST) == 0) {
+      address = [NSString stringWithUTF8String:host];
+      if (sa->sa_family == AF_INET)
+        break;
+    }
+  }
+  if (address.length)
+    [self.launcher send:@{
+      @"type" : @"host",
+      @"address" : address,
+      @"port" : @(service.port),
+      @"name" : service.name
+    }];
+}
+- (void)wake:(NSDictionary *)v {
+  dispatch_async(self.worker, ^{
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0)
+      return;
+    int yes = 1;
+    setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &yes, sizeof(yes));
+    for (NSString *mac in v[@"macs"]) {
+      NSString *s = [[mac stringByReplacingOccurrencesOfString:@":"
+                                                    withString:@""]
+          stringByReplacingOccurrencesOfString:@"-"
+                                    withString:@""];
+      if (s.length != 12)
+        continue;
+      uint8_t b[6], p[102];
+      BOOL valid = YES;
+      for (int i = 0; i < 6; i++) {
+        unsigned int n = 0;
+        if (![[NSScanner
+                scannerWithString:[s substringWithRange:NSMakeRange(i * 2, 2)]]
+                scanHexInt:&n]) {
+          valid = NO;
+          break;
+        }
+        b[i] = n;
+      }
+      if (!valid)
+        continue;
+      memset(p, 0xff, 6);
+      for (int i = 0; i < 16; i++)
+        memcpy(p + 6 + i * 6, b, 6);
+      struct sockaddr_in target = {0};
+      target.sin_family = AF_INET;
+      target.sin_port = htons(9);
+      target.sin_addr.s_addr = INADDR_BROADCAST;
+      for (int i = 0; i < 3; i++)
+        sendto(fd, p, sizeof(p), 0, (struct sockaddr *)&target, sizeof(target));
+    }
+    close(fd);
+  });
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)controller
+    didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+  NSMutableArray *paths = [NSMutableArray array];
+  for (NSURL *url in urls) {
+    BOOL scoped = [url startAccessingSecurityScopedResource];
+    NSString *d = [self.downloads
+        stringByAppendingPathComponent:
+            [NSUUID.UUID.UUIDString
+                stringByAppendingFormat:@"-%@", url.lastPathComponent]];
+    if ([NSFileManager.defaultManager copyItemAtPath:url.path
+                                              toPath:d
+                                               error:nil])
+      [paths addObject:d];
+    if (scoped)
+      [url stopAccessingSecurityScopedResource];
+  }
+  [self.launcher send:@{
+    @"type" : self.uploadHost ? @"folder_file" : @"files",
+    @"host" : @(self.uploadHost),
+    @"paths" : paths
+  }];
+  self.uploadHost = 0;
+}
+- (void)shareDiagnostics {
+  dispatch_async(self.worker, ^{
+    NSDictionary *s = [self request:@{@"op" : @"stats"}];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      NSMutableArray *items = [NSMutableArray
+          arrayWithObject:[NSString stringWithFormat:@"Nightjar iOS\n%@",
+                                                     s[@"value"] ?: @{}]];
+      for (NSString *name in [NSFileManager.defaultManager
+               contentsOfDirectoryAtPath:self.downloads
+                                   error:nil])
+        [items addObject:[NSURL fileURLWithPath:
+                                    [self.downloads
+                                        stringByAppendingPathComponent:name]]];
+      UIActivityViewController *share =
+          [[UIActivityViewController alloc] initWithActivityItems:items
+                                            applicationActivities:nil];
+      share.popoverPresentationController.sourceView = self.menu;
+      [self presentViewController:share animated:YES completion:nil];
+    });
+  });
+}
+- (void)typed:(UITextField *)field {
+  if (field.text.length) {
+    [self input:@{@"kind" : @"text", @"text" : field.text}];
+    field.text = @"";
+  }
+}
+- (BOOL)textFieldShouldReturn:(UITextField *)field {
+  [self input:@{@"kind" : @"key", @"code" : @0x0d, @"down" : @YES}];
+  [self input:@{@"kind" : @"key", @"code" : @0x0d, @"down" : @NO}];
+  return YES;
+}
+- (void)toggleVirtualController {
+  if (self.virtualController) {
+    [self.virtualController disconnect];
+    self.virtualController = nil;
+    return;
+  }
+  GCVirtualControllerConfiguration *c = [GCVirtualControllerConfiguration new];
+  c.elements = [NSSet setWithArray:@[
+    GCInputLeftThumbstick, GCInputRightThumbstick, GCInputButtonA,
+    GCInputButtonB, GCInputButtonX, GCInputButtonY, GCInputLeftShoulder,
+    GCInputRightShoulder, GCInputLeftTrigger, GCInputRightTrigger,
+    GCInputDirectionPad
+  ]];
+  self.virtualController =
+      [[GCVirtualController alloc] initWithConfiguration:c];
+  [self.virtualController connectWithReplyHandler:^(NSError *error){
+  }];
+}
+- (void)pollControllers {
+  NSArray<GCController *> *controllers = GCController.controllers;
+  uint16_t mask =
+      controllers.count >= 16 ? 0xffff : (1 << controllers.count) - 1;
+  uint32_t first = 0;
+  for (NSUInteger i = 0; i < MIN(16, controllers.count); i++) {
+    GCExtendedGamepad *g = controllers[i].extendedGamepad;
+    if (!g)
+      continue;
+    uint32_t b = 0;
+    if (g.dpad.up.pressed)
+      b |= 1;
+    if (g.dpad.down.pressed)
+      b |= 2;
+    if (g.dpad.left.pressed)
+      b |= 4;
+    if (g.dpad.right.pressed)
+      b |= 8;
+    if (g.buttonMenu.pressed)
+      b |= 0x10;
+    if (g.buttonOptions.pressed)
+      b |= 0x20;
+    if (g.leftThumbstickButton.pressed)
+      b |= 0x40;
+    if (g.rightThumbstickButton.pressed)
+      b |= 0x80;
+    if (g.leftShoulder.pressed)
+      b |= 0x100;
+    if (g.rightShoulder.pressed)
+      b |= 0x200;
+    if (g.buttonA.pressed)
+      b |= 0x1000;
+    if (g.buttonB.pressed)
+      b |= 0x2000;
+    if (g.buttonX.pressed)
+      b |= 0x4000;
+    if (g.buttonY.pressed)
+      b |= 0x8000;
+    if (i == 0)
+      first = b;
+    if (self.running && !self.menuOpen)
+      nj_controller(self.bridge, i, mask, b, g.leftTrigger.value * 255,
+                    g.rightTrigger.value * 255,
+                    g.leftThumbstick.xAxis.value * 32767,
+                    g.leftThumbstick.yAxis.value * 32767,
+                    g.rightThumbstick.xAxis.value * 32767,
+                    g.rightThumbstick.yAxis.value * 32767);
+  }
+  if (!controllers.count && self.running)
+    nj_controller(self.bridge, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  uint32_t pressed = first & ~self.lastButtons;
+  self.lastButtons = first;
+  if ((first & 0x30) == 0x30 && self.running && pressed)
+    [self openMenu];
+  if (!self.running || self.menuOpen) {
+    for (int i = 0; i < 6; i++) {
+      uint32_t bit = (uint32_t[]){1, 2, 4, 8, 0x1000, 0x2000}[i];
+      if (pressed & bit)
+        [self.launcher send:@{
+          @"type" : @"key",
+          @"key" :
+              @[ @"up", @"down", @"left", @"right", @"enter", @"escape" ][i]
+        }];
+    }
+    if (pressed & 0x100)
+      [self.launcher send:@{@"type" : @"tab", @"forward" : @NO}];
+    if (pressed & 0x200)
+      [self.launcher send:@{@"type" : @"tab", @"forward" : @YES}];
+  }
+}
+- (void)setupHardwareInput {
+  __weak NJRootController *weak = self;
+  void (^connectMouse)(NSNotification *) = ^(NSNotification *note) {
+    GCMouse *m = note.object ?: GCMouse.current;
+    m.mouseInput.mouseMovedHandler =
+        ^(GCMouseInput *input, float dx, float dy) {
+          NJRootController *s = weak;
+          if (s.running && !s.menuOpen)
+            nj_mouse(s.bridge, dx, -dy);
+        };
+    m.mouseInput.leftButton.pressedChangedHandler =
+        ^(GCControllerButtonInput *b, float v, BOOL down) {
+          NJRootController *s = weak;
+          if (s.running)
+            nj_button(s.bridge, 1, down);
+        };
+    m.mouseInput.rightButton.pressedChangedHandler =
+        ^(GCControllerButtonInput *b, float v, BOOL down) {
+          NJRootController *s = weak;
+          if (s.running)
+            nj_button(s.bridge, 3, down);
+        };
+  };
+  [NSNotificationCenter.defaultCenter
+      addObserverForName:GCMouseDidConnectNotification
+                  object:nil
+                   queue:NSOperationQueue.mainQueue
+              usingBlock:connectMouse];
+  connectMouse(nil);
+}
+- (void)background {
+  self.userStopped = YES;
+  if (self.running)
+    [self disconnect];
+}
+- (void)audioInterrupted:(NSNotification *)n {
+  if ([n.userInfo[AVAudioSessionInterruptionTypeKey] integerValue] ==
+      AVAudioSessionInterruptionTypeBegan)
+    [self background];
+}
+@end

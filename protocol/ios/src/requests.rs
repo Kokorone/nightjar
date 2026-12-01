@@ -17,7 +17,11 @@ fn string<'a>(r: &'a Value, key: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("Missing {key}"))
 }
 
-fn pin_path(directory: &std::path::Path, address: &str, port: u16) -> std::path::PathBuf {
+pub(crate) fn pin_path(
+    directory: &std::path::Path,
+    address: &str,
+    port: u16,
+) -> std::path::PathBuf {
     // Hex encoding keeps IPv6/hostnames out of filesystem path syntax, without collisions.
     let name: String = address.bytes().map(|b| format!("{b:02x}")).collect();
     directory.join(format!("host-{name}-{port}.pem"))
@@ -30,6 +34,32 @@ pub fn execute(b: &NjBridge, r: Value) -> Result<Value, String> {
         *b.input.lock().unwrap_or_else(|e| e.into_inner()) = None;
         drop(s.session.take());
         (b.callbacks.media_stop)(b.callbacks.context);
+        return Ok(json!({}));
+    }
+    if op == "stats" {
+        let session = s.session.as_ref().ok_or("No active stream")?;
+        let stats = session.stats();
+        let stream = &session.outcome().config;
+        return Ok(
+            json!({"type":"stats","frames":stats.frames_submitted,"rtt_ms":stats.rtt.map(|v|v.0.as_millis() as u64).unwrap_or(0),
+            "width":stream.width,"height":stream.height,"target_fps":stream.fps,"kbps":stream.bitrate_kbps,
+            "codec":match session.outcome().negotiated_video_format {n if n&sdp::VIDEO_FORMAT_MASK_AV1!=0=>"AV1",n if n&sdp::VIDEO_FORMAT_MASK_H265!=0=>"HEVC",_=>"H.264"},
+            "queue":stats.decode_queue_len,"video_drops":stats.video.frame_drops,"decoder_drops":stats.video.decoder_drops,
+            "packets":stats.video.packets_received,"recovered":stats.video.packets_recovered,"bytes":session.wire_bytes()}),
+        );
+    }
+    if op == "microphone" {
+        let bytes = r["bytes"]
+            .as_array()
+            .ok_or("Missing microphone packet")?
+            .iter()
+            .map(|v| v.as_u64().unwrap_or(0) as u8)
+            .collect::<Vec<_>>();
+        s.session
+            .as_ref()
+            .ok_or("No active stream")?
+            .send_microphone(&bytes)
+            .map_err(|e| e.to_string())?;
         return Ok(json!({}));
     }
     if op == "open" {
@@ -104,6 +134,47 @@ pub fn execute(b: &NjBridge, r: Value) -> Result<Value, String> {
     if !info.paired {
         return Err("Pair with this PC first".into());
     }
+    if op == "bitrate" {
+        return client
+            .set_bitrate(r["kbps"].as_u64().unwrap_or(20000) as u32)
+            .map(|v| json!(v))
+            .map_err(|e| e.to_string());
+    }
+    if op == "clipboard_receive" {
+        return client
+            .clipboard()
+            .map(|v| json!(v))
+            .map_err(|e| e.to_string());
+    }
+    if op == "clipboard_send" {
+        client
+            .send_clipboard(r["text"].as_str().unwrap_or(""))
+            .map_err(|e| e.to_string())?;
+        return Ok(json!({}));
+    }
+    if op == "quit" {
+        return client.cancel().map(|v| json!(v)).map_err(|e| e.to_string());
+    }
+    if op == "host" {
+        if !info
+            .capabilities
+            .has(nightjar_core::http::Feature::NativeApi)
+        {
+            return Err("This PC does not offer the native API".into());
+        }
+        let value = match r["panel"].as_str().unwrap_or("") {
+            "session" => serde_json::to_value(client.session().map_err(|e| e.to_string())?),
+            "guests" => serde_json::to_value(client.session_guests().map_err(|e| e.to_string())?),
+            "audio" => serde_json::to_value(client.audio().map_err(|e| e.to_string())?),
+            "radeon" => serde_json::to_value(client.radeon().map_err(|e| e.to_string())?),
+            "save_clip" => {
+                serde_json::to_value(client.save_dvr_clip(None).map_err(|e| e.to_string())?)
+            }
+            "doctor" => serde_json::to_value(client.stream_doctor().map_err(|e| e.to_string())?),
+            _ => return Err("This host action needs its specific capability adapter".into()),
+        };
+        return value.map_err(|e| e.to_string());
+    }
     if op == "apps" {
         let apps = client
             .app_list(&info.capabilities)
@@ -135,17 +206,70 @@ pub fn execute(b: &NjBridge, r: Value) -> Result<Value, String> {
     if info.current_game != 0 && info.current_game != id {
         return Err("Another game is running. Quit it on the PC before starting this one.".into());
     }
+    if r["resume_only"].as_bool().unwrap_or(false) && info.current_game != id {
+        return Err("The game is no longer running. Automatic reconnection will not launch it again.".into());
+    }
     let key = nightjar_core::http::random_ri_key();
     let key_id_bytes = nightjar_core::http::random_ri_key();
     let key_id = i32::from_be_bytes(key_id_bytes[..4].try_into().expect("four bytes"));
     let mut iv = [0; 16];
     iv[..4].copy_from_slice(&key_id.to_be_bytes());
+    let settings = if let Some(value) = r.get("settings") {
+        serde_json::from_value::<nightjar_desktop_config::config::Settings>(value.clone())
+            .map_err(|e| e.to_string())?
+    } else {
+        nightjar_desktop_config::config::Settings {width:1920,height:1080,fps:60,bitrate_kbps:20000,..Default::default()}
+    };
+    let display = nightjar_desktop_config::stream_types::Display {
+        width: r["display"]["width"].as_u64().unwrap_or(1920) as u32,
+        height: r["display"]["height"].as_u64().unwrap_or(1080) as u32,
+        refresh_hz: r["display"]["hz"].as_f64().unwrap_or(60.0) as f32,
+        refresh_reported: true,
+    };
+    let (width, height, fps, kbps) =
+        nightjar_desktop_config::stream_types::stream_mode(&settings, display);
+    let decoder_formats = r["decoder_formats"]
+        .as_u64()
+        .unwrap_or(sdp::VIDEO_FORMAT_H264 as u64) as u32;
+    let formats = match settings.codec {
+        nightjar_desktop_config::config::CodecPreference::H264 => sdp::VIDEO_FORMAT_H264,
+        nightjar_desktop_config::config::CodecPreference::Hevc => {
+            sdp::VIDEO_FORMAT_H264 | (decoder_formats & sdp::VIDEO_FORMAT_MASK_H265)
+        }
+        nightjar_desktop_config::config::CodecPreference::Av1 => {
+            sdp::VIDEO_FORMAT_H264
+                | (decoder_formats & (sdp::VIDEO_FORMAT_MASK_AV1 | sdp::VIDEO_FORMAT_MASK_H265))
+        }
+        _ => decoder_formats,
+    };
+    let formats = if settings.hdr || settings.sdr_10bit {
+        formats
+    } else {
+        formats & !sdp::VIDEO_FORMAT_MASK_10BIT
+    };
+    let audio = match settings.audio {
+        nightjar_desktop_config::config::AudioChannels::Surround51 => {
+            sdp::AudioConfiguration::SURROUND_51
+        }
+        nightjar_desktop_config::config::AudioChannels::Surround71 => {
+            sdp::AudioConfiguration::SURROUND_71
+        }
+        _ => sdp::AudioConfiguration::STEREO,
+    };
     let request = LaunchRequest {
         app_id: id,
         app_uuid: target.uuid.clone(),
         ri_key: key,
         ri_key_id: key_id,
         gamepad_mask: 1,
+        width,
+        height,
+        fps,
+        hdr: settings.hdr,
+        ten_bit_sdr: settings.sdr_10bit,
+        audio,
+        play_local_audio: settings.play_audio_on_host,
+        virtual_display: settings.virtual_display,
         ..Default::default()
     };
     let launched = if info.current_game == id {
@@ -165,17 +289,26 @@ pub fn execute(b: &NjBridge, r: Value) -> Result<Value, String> {
         server_codec_mode_support: info.trusted_codec_mode_support(),
     };
     let stream = StreamConfig {
+        width: width as i32,
+        height: height as i32,
+        fps: fps as i32,
+        bitrate_kbps: kbps as i32,
+        supported_video_formats: formats,
+        audio,
+        microphone: settings.microphone,
         remote_input_aes_key: key,
         remote_input_aes_iv: iv,
         encryption_flags: sdp::ENCFLG_ALL,
         client_wireless: true,
-        client_refresh_rate_x100: 6000,
+        client_refresh_rate_x100: (display.refresh_hz * 100.0) as i32,
         ..Default::default()
     };
     let interrupt = b.cancel.lock().unwrap_or_else(|e| e.into_inner()).0.clone();
     let config = SessionConfig {
         stream,
-        network_grace: Duration::from_secs(10),
+        network_grace: Duration::from_millis(settings.network_grace_ms as u64),
+        network_priority: settings.network_priority,
+        input_only: r["input_only"].as_bool().unwrap_or(false),
         decode_queue_bound: 3,
         ..Default::default()
     };

@@ -10,6 +10,7 @@
 //! it hands completed frames and control-stream signals to a [`VideoSink`].
 
 pub mod crop;
+pub mod apple;
 mod decrypt;
 mod depacketizer;
 mod queue;

@@ -55,7 +55,7 @@ pub struct Audio(pub Callbacks);
 impl AudioRenderer for Audio {
     fn init(&mut self, s: &AudioSetup) -> Result<(), i32> {
         // This port advertises stereo Opus only, with no passthrough.
-        if s.configuration.channel_count != 2 || s.opus.channel_count != 2 {
+        if s.configuration.channel_count < 2 || s.opus.channel_count > 12 {
             return Err(-1);
         }
         let p = s.opus;

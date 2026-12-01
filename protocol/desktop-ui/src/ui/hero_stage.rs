@@ -359,7 +359,9 @@ impl Launcher {
             let label = if state.resumes { tr("Resume") } else { tr("Play") };
             (label, Icon::Play, state.could_play(host), self.playing_soon(host.id, game.app_id), None)
         };
-        let play_rect = Rect::from_min_size(pos2(left, buttons_y), vec2(play_width(ui, label), HERO_PLAY_H));
+        // Phone-width layouts keep the secondary action inside the stage.
+        let play_w = play_width(ui, label).min((width - HERO_PLAY_H - BUTTON_GAP).max(80.0));
+        let play_rect = Rect::from_min_size(pos2(left, buttons_y), vec2(play_w, HERO_PLAY_H));
         // A game that can start takes the focus even while its app list is on the way, so the first
         // press is never spent on the second action. A list that came without it is no way to start it.
         let play = play_button(ui, play_rect, Id::unique("hero-play"), icon, label, enabled, working);
@@ -391,8 +393,9 @@ impl Launcher {
             Second::End => {
                 let closing = host.native.acting;
                 let label = tr("Quit game");
-                let rect = Rect::from_min_size(next, vec2(capsule_width(ui, label), HERO_PLAY_H));
-                let end = danger_capsule(ui, rect, Id::unique("hero-end"), Icon::Power, label, label, !closing);
+                let compact = next.x + capsule_width(ui, label) > at.words.max;
+                let rect = Rect::from_min_size(next, vec2(if compact { HERO_PLAY_H } else { capsule_width(ui, label) }, HERO_PLAY_H));
+                let end = danger_capsule(ui, rect, Id::unique("hero-end"), Icon::Power, if compact { "" } else { label }, label, !closing);
                 let end_first = !closing && std::mem::take(first);
                 self.focus_item(&end, "hero-end", end_first);
                 if let Some(anchor) = menu_request_going(ui, &end, None, en("Quit game")) {

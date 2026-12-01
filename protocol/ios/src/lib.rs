@@ -2,6 +2,7 @@
 //! See ios/Nightjar/Bridge.h for the C ABI and threading/lifetime contract.
 #![allow(clippy::missing_safety_doc)]
 
+pub mod launcher;
 mod media;
 mod requests;
 #[cfg(test)]
@@ -141,5 +142,70 @@ pub unsafe extern "C" fn nj_free(bridge: *mut NjBridge) {
                 .take(),
         );
         (b.callbacks.media_stop)(b.callbacks.context);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nj_av1c(
+    data: *const u8,
+    length: usize,
+    out: *mut u8,
+    capacity: usize,
+) -> usize {
+    if data.is_null() || out.is_null() {
+        return 0;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(data, length) };
+    if let Some(config) = nightjar_core::video::apple::extract_av1c_config(bytes)
+        && config.bytes.len() <= capacity
+    {
+        unsafe {
+            std::ptr::copy_nonoverlapping(config.bytes.as_ptr(), out, config.bytes.len());
+        }
+        return config.bytes.len();
+    }
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nj_input(bridge: *mut NjBridge, json: *const c_char) {
+    if bridge.is_null() || json.is_null() {
+        return;
+    }
+    let b = unsafe { &*bridge };
+    let Ok(value) =
+        serde_json::from_slice::<serde_json::Value>(unsafe { CStr::from_ptr(json) }.to_bytes())
+    else {
+        return;
+    };
+    if let Some(input) = b.input.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        input.input(|q| {
+            let n = |k: &str| value[k].as_i64().unwrap_or(0);
+            match value["kind"].as_str().unwrap_or("") {
+                "key" => {
+                    let _ = q.send_keyboard(
+                        n("code") as u16,
+                        value["down"].as_bool().unwrap_or(false),
+                        n("modifiers") as u8,
+                        0,
+                    );
+                }
+                "text" => {
+                    let _ = q.send_text(value["text"].as_str().unwrap_or(""));
+                }
+                "scroll" => {
+                    let _ = q.send_high_res_scroll(n("delta") as i16);
+                }
+                "position" => {
+                    let _ = q.send_mouse_position(
+                        n("x") as i16,
+                        n("y") as i16,
+                        n("width") as i16,
+                        n("height") as i16,
+                    );
+                }
+                _ => {}
+            }
+        });
     }
 }

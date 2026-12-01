@@ -1597,7 +1597,12 @@ dependencies = [
 name = "nightjar-ios"
 version = "0.1.0"
 dependencies = [
+ "egui",
+ "image",
  "nightjar-core",
+ "nightjar-desktop-config",
+ "nightjar-desktop-ui",
+ "nightjar-policy",
  "serde_json",
 ]
 

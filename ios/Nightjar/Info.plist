@@ -6,10 +6,14 @@
   <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
   <key>CFBundleName</key><string>$(PRODUCT_NAME)</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>0.2.0</string>
+  <key>CFBundleVersion</key><string>2</string>
   <key>LSRequiresIPhoneOS</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Nightjar connects to your PC to pair and stream games over your local network.</string>
+  <key>NSBonjourServices</key><array><string>_nvstream._tcp</string></array>
+  <key>NSMicrophoneUsageDescription</key><string>Nightjar sends your microphone to your PC when you enable it for a stream.</string>
+  <key>UIFileSharingEnabled</key><true/>
+  <key>LSSupportsOpeningDocumentsInPlace</key><true/>
   <key>CADisableMinimumFrameDurationOnPhone</key><true/>
   <key>UILaunchScreen</key><dict/>
   <key>UISupportedInterfaceOrientations</key><array>

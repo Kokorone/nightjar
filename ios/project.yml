@@ -42,6 +42,11 @@ targets:
       - sdk: GameController.framework
       - sdk: Security.framework
       - sdk: SystemConfiguration.framework
+      - sdk: Metal.framework
+      - sdk: MetalKit.framework
+      - sdk: VideoToolbox.framework
+      - sdk: CoreHaptics.framework
+      - sdk: UniformTypeIdentifiers.framework
 schemes:
   Nightjar:
     build:

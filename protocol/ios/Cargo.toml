@@ -12,7 +12,20 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 nightjar-core = { path = "../client" }
+nightjar-policy = { path = "../policy" }
+nightjar-desktop-ui = { path = "../desktop-ui" }
+nightjar-desktop-config = { path = "../desktop-config" }
+egui = { version = "0.37", default-features = false, features = ["default_fonts"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
 serde_json = "1"
+
+[features]
+ui-capture = ["nightjar-desktop-ui/test-support", "nightjar-desktop-ui/demo-library"]
+
+[[bin]]
+name = "capture-ios-ui"
+path = "src/bin/capture.rs"
+required-features = ["ui-capture"]
 
 [lints]
 workspace = true

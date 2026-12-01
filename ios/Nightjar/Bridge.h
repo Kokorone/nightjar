@@ -28,3 +28,19 @@ void nj_controller(NjBridge *, uint16_t number, uint16_t mask, uint32_t buttons,
                    uint8_t lt, uint8_t rt, int16_t lx, int16_t ly, int16_t rx, int16_t ry);
 // Only after all requests/callbacks/input calls have finished.
 void nj_free(NjBridge *);
+
+// The shared Nightjar launcher. All nj_ui_* calls belong to the main thread.
+typedef struct NjUi NjUi;
+typedef struct { float x,y,u,v; uint8_t color[4]; } NjUiVertex;
+typedef struct {
+    void *context;
+    void (*texture)(void *,uint64_t,uint32_t,uint32_t,const uint8_t *,int32_t,int32_t);
+    void (*free_texture)(void *,uint64_t);
+    void (*mesh)(void *,uint64_t,const NjUiVertex *,size_t,const uint32_t *,size_t,float,float,float,float);
+} NjUiCallbacks;
+NjUi *nj_ui_new(const char *directory);
+void nj_ui_event(NjUi *,const char *json);
+char *nj_ui_frame(NjUi *,float width,float height,float scale,double time,NjUiCallbacks);
+void nj_ui_free(NjUi *);
+size_t nj_av1c(const uint8_t *,size_t,uint8_t *,size_t);
+void nj_input(NjBridge *,const char *json);
