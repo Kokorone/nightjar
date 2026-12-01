@@ -58,9 +58,10 @@ pub unsafe extern "C" fn nj_ui_new(directory: *const c_char) -> *mut Shell {
 pub unsafe extern "C" fn nj_ui_event(shell: *mut Shell, event: *const c_char) {
     if let Some(shell) = unsafe { shell.as_mut() }
         && !event.is_null()
-        && let Ok(value) = serde_json::from_slice(unsafe { CStr::from_ptr(event) }.to_bytes()) {
-            shell.input(value);
-        }
+        && let Ok(value) = serde_json::from_slice(unsafe { CStr::from_ptr(event) }.to_bytes())
+    {
+        shell.input(value);
+    }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nj_ui_frame(
@@ -139,5 +140,112 @@ pub unsafe extern "C" fn nj_ui_frame(
 pub unsafe extern "C" fn nj_ui_free(shell: *mut Shell) {
     if !shell.is_null() {
         drop(unsafe { Box::from_raw(shell) });
+    }
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct UiPadReport {
+    buttons: u32,
+    lt: u8,
+    rt: u8,
+    lx: i16,
+    ly: i16,
+    rx: i16,
+    ry: i16,
+    number: u16,
+    mask: u16,
+}
+
+/// Apple GameController uses Moonlight flags; the original mapping expects SDL button order.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nj_ui_pad(
+    shell: *mut Shell,
+    index: u16,
+    mask: u16,
+    name: *const c_char,
+    buttons: u32,
+    lt: u8,
+    rt: u8,
+    lx: i16,
+    ly: i16,
+    rx: i16,
+    ry: i16,
+) -> UiPadReport {
+    let Some(shell) = (unsafe { shell.as_mut() }) else {
+        return UiPadReport::default();
+    };
+    let name = if name.is_null() {
+        "Controller".into()
+    } else {
+        unsafe { CStr::from_ptr(name) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    let key = format!("apple-{name}");
+    use nightjar_desktop_config::{
+        gamepad_types as pads,
+        pads_view::{PadBrand, PadEntry},
+    };
+    let raw = pads::BUTTON_MAP
+        .iter()
+        .enumerate()
+        .fold(
+            0u32,
+            |b, (i, flag)| if buttons & flag != 0 { b | (1 << i) } else { b },
+        );
+    let axes = [
+        lx,
+        ly.saturating_neg(),
+        rx,
+        ry.saturating_neg(),
+        i16::from(lt) * 128,
+        i16::from(rt) * 128,
+    ];
+    shell.pads.pads.retain(|p| mask & (1 << p.index) != 0);
+    let brand = if name.contains("DualSense") || name.contains("DualShock") {
+        PadBrand::PlayStation
+    } else if name.contains("Nintendo") {
+        PadBrand::Nintendo
+    } else {
+        PadBrand::Xbox
+    };
+    let entry = PadEntry {
+        index: index as u8,
+        key: key.clone(),
+        name,
+        brand,
+        read_raw: Some(Arc::new(move || (raw, axes))),
+    };
+    if let Some(at) = shell.pads.pads.iter().position(|p| p.index == index as u8) {
+        shell.pads.pads[at] = entry;
+    } else {
+        shell.pads.pads.push(entry);
+    }
+    let settings = shell
+        .stream_settings
+        .as_ref()
+        .unwrap_or(&shell.launcher.settings);
+    if !settings.controllers {
+        return UiPadReport::default();
+    }
+    let report = shell
+        .pads
+        .mappings
+        .get(&key)
+        .cloned()
+        .unwrap_or_default()
+        .apply(raw, axes, settings.into());
+    let one = pads::one_player(settings);
+    UiPadReport {
+        buttons: report.buttons,
+        lt: report.lt,
+        rt: report.rt,
+        lx: report.ls.0,
+        ly: report.ls.1,
+        rx: report.rs.0,
+        ry: report.rs.1,
+        number: if one { 0 } else { index },
+        mask: if one { 1 } else { mask },
     }
 }

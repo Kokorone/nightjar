@@ -9,6 +9,23 @@ pub(super) enum Answer {
     Pair(u64, Result<String, String>),
     Art(u64, i32, String, Result<Vec<u8>, String>),
     Done(u64, Result<String, String>),
+    Command(Result<Box<Command>, String>),
+    Party(Result<Box<nightjar_core::http::native_api::party_audio::PartyAudioState>, String>),
+    Sleep(
+        u64,
+        u64,
+        String,
+        bool,
+        Result<nightjar_desktop_ui::hosts_model::SleepStep, String>,
+    ),
+    Power(
+        u64,
+        u64,
+        String,
+        nightjar_core::http::PcPower,
+        bool,
+        Result<nightjar_desktop_ui::hosts_model::PcPowerStep, String>,
+    ),
 }
 pub(super) struct Snapshot {
     pub info: ServerInfo,
@@ -160,6 +177,26 @@ impl Shell {
     pub(super) fn pump(&mut self) {
         while let Ok(answer) = self.rx.try_recv() {
             match answer {
+                Answer::Party(result) => {
+                    self.party_busy = false;
+                    match result {
+                        Ok(state) => {
+                            self.party = Some(*state);
+                            self.party_error = None;
+                        }
+                        Err(e) => self.party_error = Some(e),
+                    }
+                }
+                Answer::Command(result) => match result {
+                    Ok(c) => self.command(*c),
+                    Err(e) => self.launcher.message("PC request", e),
+                },
+                Answer::Sleep(id, ask, name, confirmed, result) => self
+                    .launcher
+                    .sleep_answered(id, ask, &name, confirmed, result),
+                Answer::Power(id, ask, name, action, confirmed, result) => self
+                    .launcher
+                    .pc_power_answered(id, ask, &name, action, confirmed, result),
                 Answer::Refresh(id, result) => {
                     let Some(host) = self.hosts.get_mut(id) else {
                         continue;
@@ -250,6 +287,17 @@ impl Shell {
                     }
                 }
                 Answer::Done(id, result) => {
+                    if self.streaming {
+                        let (title, body) = match result {
+                            Ok(text) => ("PC", text),
+                            Err(e) => ("PC request failed", e),
+                        };
+                        if !body.is_empty() {
+                            self.actions
+                                .push(json!({"action":"message","title":title,"body":body}));
+                        }
+                        continue;
+                    }
                     match result {
                         Ok(text) => {
                             if !text.is_empty() {

@@ -233,6 +233,10 @@ pub(in crate::ui) fn setting_row(
                 }))
             || rows.layer.as_ref().is_some_and(|(_, overrides)| !keys.is_empty() && overrides.has(keys)));
     let id = keys.first().copied().or(action).unwrap_or_default();
+    if !crate::platform_hooks::supported_setting(id) {
+        rows.preview.take();
+        return None;
+    }
     // A row whose own control had focus or was dragged when last drawn stays while that control still
     // has it, so setting it back to its default does not take the row from under the slider or the focus.
     let kept_id = egui::Id::unique(("setting row in use", id));

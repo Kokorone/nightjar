@@ -54,7 +54,7 @@ impl VideoDecoder for Video {
 pub struct Audio(pub Callbacks);
 impl AudioRenderer for Audio {
     fn init(&mut self, s: &AudioSetup) -> Result<(), i32> {
-        // This port advertises stereo Opus only, with no passthrough.
+        // Opus stereo and surround; native output downmixes for stereo routes.
         if s.configuration.channel_count < 2 || s.opus.channel_count > 12 {
             return Err(-1);
         }
@@ -80,6 +80,27 @@ impl AudioRenderer for Audio {
 
 pub struct Events(pub Callbacks);
 impl Listener for Events {
+    fn control_event(&self, event: nightjar_core::control::ControlEvent) {
+        use nightjar_core::control::ControlEvent;
+        match event {
+            ControlEvent::Rumble {
+                controller,
+                low_frequency,
+                high_frequency,
+            } => self.0.emit(
+                serde_json::json!({"rumble":controller,"low":low_frequency,"high":high_frequency}),
+            ),
+            ControlEvent::SetControllerLed {
+                controller,
+                r,
+                g,
+                b,
+            } => self
+                .0
+                .emit(serde_json::json!({"led":controller,"r":r,"g":g,"b":b})),
+            _ => {}
+        }
+    }
     fn stage_starting(&self, stage: Stage) {
         self.0.emit(serde_json::json!({"stage": stage.name()}));
     }

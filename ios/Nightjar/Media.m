@@ -87,7 +87,7 @@ enum { NJ_RING = 16384, NJ_MAX_PACKET = 5760 };
   self.settings = settings;
   [self setMuted:[settings[@"mute_audio"] boolValue]];
   dispatch_async(dispatch_get_main_queue(), ^{
-    NSString *mode = [settings[@"video_scaling"] description];
+    NSString *mode = [[settings[@"video_scaling"] description] lowercaseString];
     self.display.videoGravity =
         [mode isEqualToString:@"stretch"] ? AVLayerVideoGravityResize
         : [mode isEqualToString:@"fill"]  ? AVLayerVideoGravityResizeAspectFill

@@ -75,6 +75,12 @@ impl Default for PlatformHooks {
 }
 
 static HOOKS: OnceLock<PlatformHooks> = OnceLock::new();
+static SUPPORTED_SETTING: OnceLock<fn(&str)->bool> = OnceLock::new();
+
+/// Native shells omit settings their media/input adapters do not implement.
+/// Desktop retains the complete catalog by default.
+pub fn register_supported_settings(supported: fn(&str)->bool) {let _=SUPPORTED_SETTING.set(supported);}
+pub fn supported_setting(key:&str)->bool {SUPPORTED_SETTING.get().is_none_or(|supported|supported(key))}
 thread_local! {
     static PYROWAVE_PROBE_STARTED_FOR_TEST: Cell<bool> = const { Cell::new(false) };
 }

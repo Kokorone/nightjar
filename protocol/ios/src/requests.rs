@@ -207,7 +207,10 @@ pub fn execute(b: &NjBridge, r: Value) -> Result<Value, String> {
         return Err("Another game is running. Quit it on the PC before starting this one.".into());
     }
     if r["resume_only"].as_bool().unwrap_or(false) && info.current_game != id {
-        return Err("The game is no longer running. Automatic reconnection will not launch it again.".into());
+        return Err(
+            "The game is no longer running. Automatic reconnection will not launch it again."
+                .into(),
+        );
     }
     let key = nightjar_core::http::random_ri_key();
     let key_id_bytes = nightjar_core::http::random_ri_key();
@@ -218,7 +221,13 @@ pub fn execute(b: &NjBridge, r: Value) -> Result<Value, String> {
         serde_json::from_value::<nightjar_desktop_config::config::Settings>(value.clone())
             .map_err(|e| e.to_string())?
     } else {
-        nightjar_desktop_config::config::Settings {width:1920,height:1080,fps:60,bitrate_kbps:20000,..Default::default()}
+        nightjar_desktop_config::config::Settings {
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            bitrate_kbps: 20000,
+            ..Default::default()
+        }
     };
     let display = nightjar_desktop_config::stream_types::Display {
         width: r["display"]["width"].as_u64().unwrap_or(1920) as u32,

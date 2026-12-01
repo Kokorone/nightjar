@@ -193,6 +193,24 @@ pub unsafe extern "C" fn nj_input(bridge: *mut NjBridge, json: *const c_char) {
                 "text" => {
                     let _ = q.send_text(value["text"].as_str().unwrap_or(""));
                 }
+                "shortcut" => {
+                    let keys = value["keys"]
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|v| {
+                                    v.as_str().and_then(nightjar_policy::shortcuts::key_code)
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default();
+                    for code in &keys {
+                        let _ = q.send_keyboard(*code, true, 0, 0);
+                    }
+                    for code in keys.iter().rev() {
+                        let _ = q.send_keyboard(*code, false, 0, 0);
+                    }
+                }
                 "scroll" => {
                     let _ = q.send_high_res_scroll(n("delta") as i16);
                 }

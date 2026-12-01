@@ -26,6 +26,22 @@ impl Shell {
                 for client in self.clients.values(){client.cancel_pending_requests();}
                 self.clients.clear();self.launcher.dialog=Dialog::None;
             }
+            Command::PairLink(link)=>{
+                self.add_host(link.host.clone(),link.port,link.host.clone());
+                let Some(id)=self.hosts.list.iter().find(|h|h.record.address==link.host&&h.record.http_port==link.port).map(|h|h.id) else{return;};
+                let known=self.hosts.list.iter().filter_map(|h|h.record.server_certificate.as_ref().and_then(|pem|nightjar_core::http::certificate_sha256_pem(pem)).filter(|hash|hash!=&link.cert_sha256).map(|_|h.record.unique_id.clone())).collect::<Vec<_>>();
+                let Ok(c)=HostClient::new(&link.host,link.port,self.identity.clone()) else{return;};
+                let c=Arc::new(c);self.clients.insert(id,c.clone());
+                self.launcher.dialog=Dialog::Pairing{host:id,pin:String::new()};let tx=self.tx.clone();
+                std::thread::spawn(move||{let result=nightjar_core::hosts::pairing::execute_pair(&c,&nightjar_core::hosts::pairing::PairSecret::Link(link),&known).map_err(|e|format!("{e:?}"));let _=tx.send(hosts::Answer::Pair(id,result));});
+            }
+            Command::SleepOffer{host,ask}=>self.sleep(host,ask,None),
+            Command::Sleep{host,ask,token,at}=>self.sleep(host,ask,Some((token,at))),
+            Command::PcPowerOffer{host,ask,action}=>self.pc_power(host,ask,action,None),
+            Command::PcPower{host,ask,action,token,at}=>self.pc_power(host,ask,action,Some((token,at))),
+            Command::ApprovePairing{host,request,pin,..}=>self.task(host,move|c|c.approve_pairing(&request,&pin).map(|_|"Device paired".into()).map_err(|e|e.to_string())),
+            Command::DenyPairing{host,request,..}=>self.task(host,move|c|c.deny_pairing(&request).map(|_|"Pairing denied".into()).map_err(|e|e.to_string())),
+            Command::InstallUpdate{host}=>self.task(host,|c|c.install_host_update().map(|_|"The PC is installing its update. It may briefly go offline.".into()).map_err(|e|e.to_string())),
             Command::Remove(id)=>{self.clients.remove(&id);self.hosts.list.retain(|h|h.id!=id);self.save_hosts();}
             Command::Unpair(id)=>{
                 self.task(id,|c|c.unpair().map(|_|"Unpaired".into()).map_err(|e|e.to_string()));
@@ -54,14 +70,16 @@ impl Shell {
             Command::RequestArt {host,app,version}=>self.art(host,app,version),
             Command::Launch {host,app,resume}|Command::LaunchUnasked {host,app,resume}|Command::StreamHereToo {host,app,resume}=>self.launch(host,app,resume,false),
             Command::LaunchInputOnly {host,app,resume}=>self.launch(host,app,resume,true),
-            Command::QuitApp {host,named}|Command::QuitAndLaunch {host,app:_,named}=>{
+            Command::QuitAndLaunch{host,app,named}=>self.then_command(host,move|c|{let info=c.server_info_https().map_err(|e|e.to_string())?;if named.is_some_and(|id|info.current_game!=id){return Err("The running game changed. Refresh and try again.".into());}if !c.cancel().map_err(|e|e.to_string())?{return Err("The PC refused to quit the game".into());}Ok(Command::LaunchUnasked{host,app,resume:false})}),
+            Command::QuitApp {host,named}=>{
                 self.task(host,move|c|{
                     let info=c.server_info_https().map_err(|e|e.to_string())?;
                     if named.is_some_and(|id|info.current_game!=id){return Err("The running game changed. Refresh and try again.".into());}
                     c.cancel().map_err(|e|e.to_string()).and_then(|ok|if ok{Ok("Game quit".into())}else{Err("The PC refused to quit the game".into())})
                 });
             }
-            Command::ContinueHere {host,app}=>{self.task(host,|c|c.continue_here().map(|_|"Stream moved here. Select Resume.".into()).map_err(|e|e.to_string()));let _=app;}
+            Command::ContinueHere {host,app}=>self.then_command(host,move|c|c.continue_here().map(|_|Command::LaunchUnasked{host,app,resume:true}).map_err(|e|e.to_string())),
+            Command::StreamTooAfterFailedMove{host,app}=>self.launch(host,app,true,false),
             Command::CloseGame(host)=>self.task(host,|c|c.session_action(nightjar_core::http::native_api::session::ActionId::CloseGame).map(|_|"Game closed".into()).map_err(|e|e.to_string())),
             Command::Wake(id)=>self.wake(id),
             Command::RemoteCheck(id)=>{if let Ok(c)=self.client(id){let unique=self.hosts.get(id).map(|h|h.record.unique_id.clone()).unwrap_or_default();self.launcher.remote.start(id,Arc::new(native::Api(c.detached())),unique,Arc::new(||{}));}}
@@ -120,6 +138,7 @@ impl Shell {
         }
         self.current_host = Some(id);
         self.current_app = Some(app);
+        self.stream_settings = Some(settings.clone());
         self.actions.push(json!({"action":"launch","address":host.connect_address(),"port":host.record.http_port,
             "id":app,"resume":resume,"input_only":input_only,"directory":self.store.dir(),"settings":settings,
             "display":{"width":self.launcher.display.width,"height":self.launcher.display.height,"hz":self.launcher.display.refresh_hz},

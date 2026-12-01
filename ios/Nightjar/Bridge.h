@@ -42,5 +42,7 @@ NjUi *nj_ui_new(const char *directory);
 void nj_ui_event(NjUi *,const char *json);
 char *nj_ui_frame(NjUi *,float width,float height,float scale,double time,NjUiCallbacks);
 void nj_ui_free(NjUi *);
+typedef struct { uint32_t buttons; uint8_t lt,rt; int16_t lx,ly,rx,ry; uint16_t number,mask; } NjUiPadReport;
+NjUiPadReport nj_ui_pad(NjUi *,uint16_t index,uint16_t mask,const char *name,uint32_t buttons,uint8_t lt,uint8_t rt,int16_t lx,int16_t ly,int16_t rx,int16_t ry);
 size_t nj_av1c(const uint8_t *,size_t,uint8_t *,size_t);
 void nj_input(NjBridge *,const char *json);

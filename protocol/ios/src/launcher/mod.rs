@@ -3,6 +3,7 @@ mod commands;
 mod ffi;
 mod hosts;
 mod native;
+mod operations;
 mod overlay;
 pub use ffi::*;
 
@@ -43,8 +44,14 @@ pub struct Shell {
     pub current_host: Option<u64>,
     pub current_app: Option<i32>,
     pub menu_open: bool,
-    overlay_tab: usize,
+    center: nightjar_desktop_ui::ui::control_center::State,
+    overlay_page: String,
+    session_page: Option<nightjar_desktop_ui::session_page::Page>,
     stats: Value,
+    stream_settings: Option<nightjar_desktop_config::config::Settings>,
+    party: Option<nightjar_core::http::native_api::party_audio::PartyAudioState>,
+    party_error: Option<String>,
+    party_busy: bool,
 }
 
 impl Shell {
@@ -94,6 +101,55 @@ impl Shell {
                 ..Default::default()
             },
         );
+        nightjar_desktop_ui::platform_hooks::register_supported_settings(|key| {
+            matches!(
+                key,
+                "width"
+                    | "height"
+                    | "native_scale"
+                    | "fps"
+                    | "bitrate_kbps"
+                    | "codec"
+                    | "hdr"
+                    | "sdr_10bit"
+                    | "audio"
+                    | "play_audio_on_host"
+                    | "mute_audio"
+                    | "video_scaling"
+                    | "overlay"
+                    | "mouse_mode"
+                    | "mouse_speed"
+                    | "controllers"
+                    | "multi_controller"
+                    | "swap_face_buttons"
+                    | "back_as_guide"
+                    | "deadzone"
+                    | "stick_outer_deadzone"
+                    | "trigger_deadzone"
+                    | "microphone"
+                    | "network_grace_ms"
+                    | "network_priority"
+                    | "auto_reconnect"
+                    | "virtual_display"
+                    | "home_layout"
+                    | "home_group"
+                    | "home_card_size"
+                    | "home_sort"
+                    | "home_order"
+                    | "ui_zoom"
+                    | "high_contrast"
+                    | "theme"
+                    | "reduce_motion"
+                    | "language"
+                    | "input_only_any_host"
+                    | "shortcuts"
+                    | "controllers_page"
+                    | "help"
+                    | "about"
+                    | "report_problem"
+                    | "open_logs"
+            )
+        });
         let mut shell = Self {
             ctx: Context::default(),
             launcher,
@@ -112,8 +168,14 @@ impl Shell {
             current_host: None,
             current_app: None,
             menu_open: false,
-            overlay_tab: 0,
+            center: Default::default(),
+            overlay_page: String::new(),
+            session_page: None,
             stats: json!({}),
+            stream_settings: None,
+            party: None,
+            party_error: None,
+            party_busy: false,
         };
         shell.pads.mappings = shell.store.controller_mappings();
         for id in shell.hosts.list.iter().map(|h| h.id).collect::<Vec<_>>() {
@@ -237,6 +299,11 @@ impl Shell {
                     .extend(self.launcher.controller_key(&self.ctx, key));
             }
             "tab" => {
+                if self.streaming {
+                    self.center
+                        .request_step(value["forward"].as_bool().unwrap_or(true));
+                    return;
+                }
                 let mut commands = Vec::new();
                 self.launcher.step_destination(
                     &self.ctx,
@@ -247,6 +314,9 @@ impl Shell {
                     self.command(c);
                 }
             }
+            "entry" => self.command(Command::AddHost(
+                value["address"].as_str().unwrap_or("").into(),
+            )),
             "host" => self.add_host(
                 value["address"].as_str().unwrap_or("").into(),
                 value["port"].as_u64().unwrap_or(47989) as u16,
@@ -275,13 +345,17 @@ impl Shell {
             "stream" => {
                 self.streaming = value["running"].as_bool().unwrap_or(false);
                 self.menu_open = false;
+                self.center.closed();
+                self.session_page = None;
+                self.overlay_page.clear();
                 if let Some(error) = value["error"].as_str() {
                     self.launcher.message("Stream ended", error);
                 }
                 if !self.streaming
-                    && let Some(id) = self.current_host {
-                        self.refresh(id);
-                    }
+                    && let Some(id) = self.current_host
+                {
+                    self.refresh(id);
+                }
             }
             "menu" => self.menu_open = !self.menu_open,
             "stats" => self.stats = value,
@@ -317,6 +391,7 @@ impl Shell {
                 }
             }
             "settings" => self.launcher.open_settings(),
+            "shortcuts" => self.launcher.go(Screen::Shortcuts),
             "message" => self.launcher.message(
                 value["title"].as_str().unwrap_or("Nightjar"),
                 value["body"].as_str().unwrap_or(""),
@@ -361,6 +436,7 @@ impl Shell {
             if self.streaming {
                 self.overlay(root);
             } else {
+                nightjar_desktop_ui::theme::set_over_video(&ctx, false);
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
                     .show(root, |ui| {

@@ -1,6 +1,9 @@
 #import "ShellController.h"
+#import "Keyboard.h"
 #import "LauncherView.h"
 #import "Media.h"
+#import <AVFoundation/AVFoundation.h>
+#import <CoreHaptics/CoreHaptics.h>
 #import <GameController/GameController.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <arpa/inet.h>
@@ -39,6 +42,7 @@
 @property(nonatomic) CFTimeInterval lastStatsTime;
 @property(nonatomic) CFTimeInterval touchTime;
 @property(nonatomic) uint64_t uploadHost;
+- (void)handleEngine:(NSDictionary *)event;
 @end
 
 static NJRootController *root(void *c) {
@@ -270,10 +274,15 @@ static void engineEvent(void *c, const char *text) {
 }
 - (void)message:(NSString *)title body:(NSString *)body {
   if (self.running) {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title ?: @"Nightjar"
-        message:body ?: @"Request failed" preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
-    if (!self.presentedViewController) [self presentViewController:alert animated:YES completion:nil];
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:title ?: @"Nightjar"
+                         message:body ?: @"Request failed"
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK"
+                                              style:UIAlertActionStyleDefault
+                                            handler:nil]];
+    if (!self.presentedViewController)
+      [self presentViewController:alert animated:YES completion:nil];
     return;
   }
   [self.launcher send:@{
@@ -290,7 +299,20 @@ static void engineEvent(void *c, const char *text) {
     [self openURL:url];
   for (NSDictionary *a in frame[@"actions"]) {
     NSString *s = a[@"action"];
-    if ([s isEqual:@"launch"]) {
+    if ([s isEqual:@"message"]) {
+      [self message:a[@"title"] body:a[@"body"]];
+    } else if ([s isEqual:@"shortcut"]) {
+      [self input:@{@"kind" : @"shortcut", @"keys" : a[@"keys"]}];
+    } else if ([s isEqual:@"host_menu"]) {
+      [self input:@{
+        @"kind" : @"shortcut",
+        @"keys" : @[ @"CTRL", @"ALT", @"SHIFT", @"Q" ]
+      }];
+    } else if ([s isEqual:@"disconnect_shortcuts"]) {
+      [self stopThen:^{
+        [self.launcher send:@{@"type" : @"shortcuts"}];
+      }];
+    } else if ([s isEqual:@"launch"]) {
       self.attempts = 0;
       [self start:a];
     } else if ([s isEqual:@"discover"])
@@ -328,7 +350,7 @@ static void engineEvent(void *c, const char *text) {
     else if ([s isEqual:@"mute"])
       [self.media setMuted:[a[@"value"] boolValue]];
     else if ([s isEqual:@"microphone"])
-      [self.media setMicrophoneEnabled:YES];
+      [self.media setMicrophoneEnabled:[a[@"enabled"] boolValue]];
     else if ([s isEqual:@"video_fit"]) {
       AVSampleBufferDisplayLayer *layer =
           (AVSampleBufferDisplayLayer *)self.media.videoView.layer;
@@ -478,7 +500,8 @@ static void engineEvent(void *c, const char *text) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
                        dispatch_get_main_queue(), ^{
                          if (!self.userStopped) {
-                           NSMutableDictionary *resume = [self.launchPlan mutableCopy];
+                           NSMutableDictionary *resume =
+                               [self.launchPlan mutableCopy];
                            resume[@"resume_only"] = @YES;
                            [self start:resume];
                          }
@@ -745,13 +768,17 @@ static void engineEvent(void *c, const char *text) {
       b |= 0x8000;
     if (i == 0)
       first = b;
+    NjUiPadReport report = nj_ui_pad(
+        self.launcher.shell, i, mask, controllers[i].vendorName.UTF8String, b,
+        g.leftTrigger.value * 255, g.rightTrigger.value * 255,
+        g.leftThumbstick.xAxis.value * 32767,
+        g.leftThumbstick.yAxis.value * 32767,
+        g.rightThumbstick.xAxis.value * 32767,
+        g.rightThumbstick.yAxis.value * 32767);
     if (self.running && !self.menuOpen)
-      nj_controller(self.bridge, i, mask, b, g.leftTrigger.value * 255,
-                    g.rightTrigger.value * 255,
-                    g.leftThumbstick.xAxis.value * 32767,
-                    g.leftThumbstick.yAxis.value * 32767,
-                    g.rightThumbstick.xAxis.value * 32767,
-                    g.rightThumbstick.yAxis.value * 32767);
+      nj_controller(self.bridge, report.number, report.mask, report.buttons,
+                    report.lt, report.rt, report.lx, report.ly, report.rx,
+                    report.ry);
   }
   if (!controllers.count && self.running)
     nj_controller(self.bridge, 0, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -777,6 +804,23 @@ static void engineEvent(void *c, const char *text) {
 }
 - (void)setupHardwareInput {
   __weak NJRootController *weak = self;
+  void (^connectKeyboard)(NSNotification *) = ^(NSNotification *note) {
+    GCKeyboard *keyboard = note.object ?: GCKeyboard.coalescedKeyboard;
+    keyboard.keyboardInput.keyChangedHandler =
+        ^(GCKeyboardInput *input, GCControllerButtonInput *button,
+          GCKeyCode key, BOOL down) {
+          NJRootController *s = weak;
+          uint16_t vk = nj_key_vk((uint32_t)key);
+          if (s.running && !s.menuOpen && vk)
+            [s input:@{@"kind" : @"key", @"code" : @(vk), @"down" : @(down)}];
+        };
+  };
+  [NSNotificationCenter.defaultCenter
+      addObserverForName:GCKeyboardDidConnectNotification
+                  object:nil
+                   queue:NSOperationQueue.mainQueue
+              usingBlock:connectKeyboard];
+  connectKeyboard(nil);
   void (^connectMouse)(NSNotification *) = ^(NSNotification *note) {
     GCMouse *m = note.object ?: GCMouse.current;
     m.mouseInput.mouseMovedHandler =
@@ -796,6 +840,12 @@ static void engineEvent(void *c, const char *text) {
           NJRootController *s = weak;
           if (s.running)
             nj_button(s.bridge, 3, down);
+        };
+    m.mouseInput.scroll.valueChangedHandler =
+        ^(GCControllerDirectionPad *pad, float x, float y) {
+          NJRootController *s = weak;
+          if (s.running && !s.menuOpen)
+            [s input:@{@"kind" : @"scroll", @"delta" : @((int)(y * 120))}];
         };
   };
   [NSNotificationCenter.defaultCenter
