@@ -1,48 +1,43 @@
-# iOS 0.2.1 build verification
+# iOS 0.2.2 build verification
 
-Device binary built on December 1, 2026 (Pacific time). This update fixes settings touch scrolling, stream-menu return state, bitrate target display and controller presentation, adds the original app icon, and removes the 30 FPS UI cap. It also replaces per-mesh GPU buffer allocation with reusable packed uploads. Physical-device UI FPS has not been measured in this session.
+This build replaces Apple's on-screen controller with a port of Nightjar's original Android modern gamepad and fixes the false error after a successful Quit. The user reports that 0.2.1 signs successfully, streams well and displays 50 Mbps. The new touch controls and quit fix have not yet been validated on that physical device.
 
 | Check | Result |
 | --- | --- |
-| Binary source commit | `f7a816e05c4c480fdeb32195e0958f09d763ca5c` |
-| Workflow | [iOS IPA run 46603477040](https://github.com/Kokorone/nightjar/actions/runs/46603477040) |
-| Runner | macOS 15 Intel; arm64 iPhoneOS device target, separate x86_64 Simulator target |
-| Version / build | 0.2.1 / 4 |
-| Rust bridge/UI tests | 10 passed locally and on macOS; includes settings scrolling after release/cancel, settling and another touch, mesh/texture ABI, rotation, keyboard focus and controller mapping |
-| Shared AV1 configuration test | Passed on macOS |
-| Packaging / C checks | 3 packaging tests; Annex B, HID mapping and vertex/controller ABI checks passed |
+| Binary source commit | `8172240cbfb5d579a6ab7edcc5668dfd9963de44` |
+| Workflow | [macOS iOS IPA run](https://github.com/Kokorone/nightjar/actions/runs/46788647880) |
+| Runner / targets | macOS 15 Intel; arm64 iPhoneOS device; separate x86_64 Simulator |
+| Version / build | 0.2.2 / 5 |
+| Rust bridge/UI tests | 11 passed locally and on macOS; includes prior scrolling/navigation/bitrate regressions and native touch ABI |
+| Original touch policy | 4 tests passed locally and on macOS: Android default geometry, face chords/D-pad, independent contacts/release/stick clicks, layout codec/presets |
+| Quit lifecycle | C test passed: intentional termination before HTTP response, duplicate confirmation and normal termination |
+| Controller merge | C test passed: buttons OR, maximum triggers, stronger whole stick vector, minimum signed axis |
+| Other checks | Shared AV1 test, 3 packaging tests, Annex B parser, HID and native ABI checks passed |
 | Rust Clippy | Passed locally with warnings denied |
-| Native device build | Optimized Rust arm64 library and Xcode iPhoneOS app built successfully |
-| Simulator smoke | Installed/launched; at least 60 native Metal frames submitted; process remained alive; screenshot visually reviewed |
-| Virtual controller | Native simulator connected and disconnected the system on-screen controller twice; gamepad profile appeared; process remained alive |
-| Navigation / bitrate regression | Actual touch Resume → reopen → Picture tab and Back to controls → Audio tab passed; automatic/profile/negotiated/acknowledged bitrate and refusal paths passed |
-| App icon / scenes | Compiled AppIcon resources and scene manifest verified in the device IPA |
-| Metal buffer reuse | 8 total buffer allocations at the steady sample; 0 growths during its latest 30 frames, with visible mesh submissions |
-| UI refresh | Requests attached display maximum; ProMotion plist flag retained. Requested refresh is not a measured FPS result |
-| IPA layout / CRC | Valid `Payload/Nightjar.app/`; executable/plist and ZIP CRCs checked |
-| Executable / bundle | arm64 iPhoneOS Mach-O; `com.butterpollo.client` |
+| Native syntax | Both device and Simulator adapters checked against Apple SDK |
+| Device build | Optimized arm64 Rust library and Xcode iPhoneOS app succeeded |
+| Simulator launch | Native Metal UI rendered at least 60 frames and remained alive |
+| Touch adapter smoke | Resting and pressed modes passed simultaneous stick/face/trigger, independent release, layout round trip, real editor Save/Cancel, Figtree registration and landscape captures |
+| Visual review | Actual native resting/pressed control screenshots reviewed against the original source geometry and skin |
+| Metal buffer reuse | 8 buffer allocations at steady sample; 0 recent growths; visible meshes submitted |
+| Icon / font / scenes | Compiled AppIcon, original Figtree font bytes, UIAppFonts and NJScene manifest verified in IPA |
+| IPA / executable | Valid ZIP CRC, Payload/Nightjar.app, arm64 iPhoneOS Mach-O, com.butterpollo.client |
 | Minimum iOS / SDK | 16.0.0 / 18.5.0 |
-| Signature / profile | Unsigned; no embedded provisioning profile or enterprise credentials |
-| Dynamic dependencies | Apple system libraries/frameworks only |
-| Notices | Nightjar GPL-3.0, Opus BSD, Figtree OFL |
-| Static metadata | Project/workflow YAML, plist and committed shell-script LF endings checked |
+| Signature / profile | Unsigned; no provisioning profile or enterprise credentials |
+| Dependencies / notices | Apple system libraries only; Nightjar GPL-3.0, Opus BSD and Figtree OFL bundled |
 
-Unsigned IPA: **6,801,114 bytes**. SHA-256:
+Unsigned IPA: **6,857,175 bytes**. SHA-256:
 
 ```text
-d19ea3bc090c8969bdbbd3e2018530e287b8b5f5abb42b454d8ae0d7271190e0
+9b36d5cb160f2a69e079be1d3c87333a9b944a56de7a3ade3959f14b905aa9cf
 ```
 
-[Direct IPA](https://github.com/Kokorone/nightjar/releases/download/ios-v0.2.1/Nightjar-0.2.1-unsigned.ipa) · [ZIP wrapper](https://github.com/Kokorone/nightjar/releases/download/ios-v0.2.1/Nightjar-iOS-0.2.1-download.zip). The ZIP contains the exact same IPA, its checksum and signing instructions. Extract the IPA before signing.
+[Direct IPA](https://github.com/Kokorone/nightjar/releases/download/ios-v0.2.2/Nightjar-0.2.2-unsigned.ipa) · [ZIP wrapper](https://github.com/Kokorone/nightjar/releases/download/ios-v0.2.2/Nightjar-iOS-0.2.2-download.zip). Extract the IPA before signing. Use the same working signing identity and bundle identifier to preserve pairing/settings.
 
-## Scope of the evidence
+## Evidence and limits
 
-The first attempt, [run 46595702447](https://github.com/Kokorone/nightjar/actions/runs/46595702447), failed before executing any steps because GitHub could not acquire a hosted ARM Mac runner. Pinning the official `macos-15-intel` label allowed the completed run above to start; the distributed device architecture remains arm64.
+The simulator harness is excluded from the device target. Its captures show the real UIKit controls over a blank stream surface, with no test PCs or games. The touch previews are rotated into landscape for reading; the controls are unaltered. Raw captures remain in the linked workflow artifact. The build retains the 0.2.1 scrolling, navigation, bitrate, icon and Metal improvements. Simulator timings and requested refresh do not measure phone FPS or stream performance.
 
-The touch regression failed before `PointerGone` was sent on release/cancellation and passes with the fix. The simulator's `--ui-diagnostics` samples verify steady GPU buffer reuse. Its CPU timings use a development Rust library and are not performance measurements from the optimized device IPA or a phone.
+The standard modern gamepad and core layout editor are ported. Full Pad Studio cluster reconstruction, Steam touch/back/grip controls, pointer/WASD/custom bindings and per-controller layouts remain pending; see [touch controls](TOUCH-CONTROLS.md) and [feature parity](FEATURE-PARITY.md). Physical-device acceptance, including a real host Quit response, remains in [device testing](DEVICE-TESTING.md).
 
-No stream or UI FPS has been measured on the user's iPhone 18 Pro Max / iOS 27.2.1 in this session. Negotiated stream FPS is unchanged. HEVC/AV1/HDR, surround, microphone, haptics, host integrations and recovery still need the [device acceptance checklist](DEVICE-TESTING.md). Feature completeness remains in the [parity matrix](FEATURE-PARITY.md).
-
-Signing or rebuilding changes the checksum. The release tag includes later verification documentation; use the binary source commit above to reproduce this exact executable. The source archive includes the complete corresponding code and documentation.
-
-Use the [build/signing guide](README.md) and the same working enterprise signing setup. No JIT/private entitlements are required or added.
+Signing/rebuilding changes the checksum. The release tag includes later verification documentation; reproduce the executable from the binary source commit above. The source archive contains complete corresponding source and documentation. No JIT/private entitlement is required or added. See the [build/signing guide](README.md).

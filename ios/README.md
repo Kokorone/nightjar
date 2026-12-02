@@ -36,6 +36,11 @@ These are reproducible CPU renders of the original UI with upstream demo fixture
 
 [Actual native simulator first launch](previews/simulator-first-launch.png) (empty sandbox, no demo games).
 
+The original modern touch gamepad, captured from the actual iOS adapter over a blank stream surface:
+
+![Nightjar touch controls at rest](previews/touch-controls.png)
+![Nightjar touch controls with a stick, face chord and trigger held](previews/touch-controls-pressed.png)
+
 ## Download and install without a Mac
 
 1. Download the IPA or ZIP from [the iOS 0.2.2 release](https://github.com/Kokorone/nightjar/releases/tag/ios-v0.2.2). For a fresh build, open **Actions → iOS IPA** on this fork. Select the latest successful run for `ios-port` (or choose **Run workflow**).
@@ -71,12 +76,15 @@ bash ios/build.sh              # unsigned arm64 device IPA
 bash ios/smoke.sh              # simulator build, launch, process check and screenshot
 cd protocol
 cargo test --locked -p nightjar-ios
+cargo test --locked -p nightjar-policy touch_pad::
 cargo test --locked -p nightjar-core video::apple::tests
 cargo clippy --locked -p nightjar-ios --all-targets -- -D warnings
 cd ..
 python3 -m unittest discover -s ios/tests -v
 clang -std=c11 -Wall -Wextra -Werror ios/tests/annexb.c -o /tmp/annexb && /tmp/annexb
 clang -std=c11 -Wall -Wextra -Werror ios/tests/keyboard.c -o /tmp/keyboard && /tmp/keyboard
+clang -std=c11 -Wall -Wextra -Werror ios/tests/quit_request.c -o /tmp/quit && /tmp/quit
+clang -std=c11 -Wall -Wextra -Werror ios/tests/pad_merge.c -o /tmp/pad-merge && /tmp/pad-merge
 ```
 
 The deployment target is iOS 16. Xcode uses the runner's installed SDK. The requested device is an iPhone 18 Pro Max running iOS 27.2.1; a CI build or simulator launch does not verify that physical combination.
