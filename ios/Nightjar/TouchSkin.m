@@ -4,7 +4,7 @@
 // app/src/main/res/values/design_tokens.xml: nj_pad_skin_* (ARGB).
 static const uint32_t fill = 0x990B0D12, rim = 0xB8E6EAF2, label = 0xEBF5F7FA,
                       pressedFill = 0x8CCE1E49, pressedRim = 0xFFFF7596,
-                      shadow = 0x73000000;
+                      inkShadow = 0x73000000;
 static uint32_t fade(uint32_t c, CGFloat a) {
   return (c & 0xFFFFFF) |
          ((uint32_t)MIN(255, MAX(0, round((c >> 24) * a))) << 24);
@@ -112,7 +112,7 @@ static void disc(CGContextRef c, CGPoint p, CGFloat rx, CGFloat ry,
   if (rx <= 0 || ry <= 0)
     return;
   CGRect r = CGRectMake(p.x - rx, p.y - ry, rx * 2, ry * 2);
-  ellipse(c, r, shadow, 3.5);
+  ellipse(c, r, inkShadow, 3.5);
   ellipse(c, r, body, 0);
   CGFloat groove = 1.5 * 1.45;
   if (rx > groove + 2 && ry > groove + 2) {
@@ -140,7 +140,7 @@ static void slab(CGContextRef c, CGRect box, CGFloat radius, CGFloat level) {
               fade(pressedRim, level * shares[i]), 13 / 4.0);
     }
   }
-  rounded(c, r, rad, shadow, 3.5);
+  rounded(c, r, rad, inkShadow, 3.5);
   rounded(c, r, rad, blend(fill, pressedFill, level), 0);
   CGFloat inset = 1.5 * 1.35;
   rounded(c, CGRectInset(r, inset, inset), MAX(0, rad - inset), 0x48000000, 1);
@@ -162,7 +162,7 @@ static void glyph(CGContextRef c, uint32_t family, NSUInteger index, CGPoint p,
   }
   CGFloat s = r * .42, weight = MAX(1.5, s * .24);
   for (int pass = 0; pass < 2; pass++) {
-    uint32_t ink = pass ? label : fade(shadow, 1.75);
+    uint32_t ink = pass ? label : fade(inkShadow, 1.75);
     CGFloat w = weight + (pass ? 0 : 2);
     switch (index) {
     case 0:
@@ -225,7 +225,7 @@ static void cross(CGContextRef c, CGRect b, NjTouchVisual v) {
   CGRect a = CGRectInset(b, 3.75, 3.75);
   CGPoint p = CGPointMake(CGRectGetMidX(b), CGRectGetMidY(b));
   CGPathRef path = plus(a, arm, r);
-  color(c, shadow, YES);
+  color(c, inkShadow, YES);
   CGContextSetLineWidth(c, 3.5);
   CGContextAddPath(c, path);
   CGContextStrokePath(c);
@@ -272,7 +272,7 @@ static void cross(CGContextRef c, CGRect b, NjTouchVisual v) {
     CGPoint tip =
         CGPointMake(centers[i][0] + dx * s * .5, centers[i][1] + dy * s * .5);
     for (int pass = 0; pass < 2; pass++) {
-      uint32_t ink = pass ? label : fade(shadow, 1.75);
+      uint32_t ink = pass ? label : fade(inkShadow, 1.75);
       CGFloat weight = pass ? 1.75 : 3.75;
       line(c,
            CGPointMake(tip.x - dx * s + dy * s * .6,
@@ -383,7 +383,7 @@ void nj_draw_touch_control(CGContextRef c, NSUInteger i, CGRect b,
       CGFloat h = thickness * .4, w = MIN((b.size.width - 6) * .5, h * 1.8);
       CGRect pad = CGRectMake(p.x - w / 2, p.y - h / 2, w, h);
       for (int pass = 0; pass < 2; pass++) {
-        uint32_t ink = pass ? label : fade(shadow, 1.75);
+        uint32_t ink = pass ? label : fade(inkShadow, 1.75);
         rounded(c, pad, h * .25, ink, pass ? 1.5 : 3.5);
         line(c, CGPointMake(p.x, p.y - h * .2), CGPointMake(p.x, p.y + h * .2),
              ink, pass ? 1.5 : 3.5);
@@ -424,7 +424,7 @@ void nj_draw_touch_control(CGContextRef c, NSUInteger i, CGRect b,
             s = size * .22;
     CGPoint tip = CGPointMake(p.x + dx * s * .5, p.y + dy * s * .5);
     for (int pass = 0; pass < 2; pass++) {
-      uint32_t ink = pass ? label : fade(shadow, 1.75);
+      uint32_t ink = pass ? label : fade(inkShadow, 1.75);
       CGFloat weight = pass ? 1.75 : 3.75;
       line(c,
            CGPointMake(tip.x - dx * s + dy * s * .6,
@@ -445,7 +445,7 @@ void nj_draw_touch_control(CGContextRef c, NSUInteger i, CGRect b,
     return;
   }
   for (int pass = 0; pass < 2; pass++) {
-    uint32_t ink = pass ? label : fade(shadow, 1.75);
+    uint32_t ink = pass ? label : fade(inkShadow, 1.75);
     CGFloat weight = pass ? 1.75 : 3.75;
     if (i == 11) {
       for (int n = -1; n <= 1; n++)
