@@ -27,10 +27,22 @@ jobs:
         with:
           workspaces: 'protocol -> target'
           key: ios
+      - name: Check native adapters before compiling Rust
+        run: |
+          for sdk in iphoneos iphonesimulator; do
+            target=arm64-apple-ios16.0
+            if [[ "$sdk" == iphonesimulator ]]; then target=x86_64-apple-ios16.0-simulator; fi
+            for source in App LauncherView ShellController TouchDeck TouchSkin; do
+              xcrun --sdk "$sdk" clang -fsyntax-only -fobjc-arc -std=gnu11 -target "$target" \
+                -isysroot "$(xcrun --sdk "$sdk" --show-sdk-path)" \
+                -Werror=implicit-function-declaration -Werror=objc-method-access "ios/Nightjar/$source.m"
+            done
+          done
       - name: Test bridge and packaging
         run: |
           cd protocol
           cargo test --locked -p nightjar-ios
+          cargo test --locked -p nightjar-policy touch_pad::
           cargo test --locked -p nightjar-core video::apple::tests
           cd ..
           python3 -m unittest discover -s ios/tests -v
@@ -38,6 +50,10 @@ jobs:
           "$RUNNER_TEMP/annexb-test"
           clang -std=c11 -Wall -Wextra -Werror ios/tests/keyboard.c -o "$RUNNER_TEMP/keyboard-test"
           "$RUNNER_TEMP/keyboard-test"
+          clang -std=c11 -Wall -Wextra -Werror ios/tests/quit_request.c -o "$RUNNER_TEMP/quit-test"
+          "$RUNNER_TEMP/quit-test"
+          clang -std=c11 -Wall -Wextra -Werror ios/tests/pad_merge.c -o "$RUNNER_TEMP/pad-merge-test"
+          "$RUNNER_TEMP/pad-merge-test"
       - name: Build unsigned device IPA
         run: bash ios/build.sh
       - uses: actions/upload-artifact@v4
@@ -54,5 +70,9 @@ jobs:
           path: |
             ios/build/simulator-launcher.png
             ios/build/ui-diagnostics.log
-            ios/build/controller-smoke.log
+            ios/build/touch-controls-smoke.log
+            ios/build/touch-controls-resting.log
+            ios/build/touch-controls-pressed.log
+            ios/build/touch-controls.png
+            ios/build/touch-controls-pressed.png
           if-no-files-found: warn

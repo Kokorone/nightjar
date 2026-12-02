@@ -384,6 +384,7 @@ impl Shell {
         self.stream_settings = Some(settings.clone());
         self.actions.push(json!({
             "action":"launch","address":host.connect_address(),"port":host.record.http_port,
+            "touch_profile":format!("{}:{}",host.record.unique_id,if chosen.uuid.is_empty(){app.to_string()}else{chosen.uuid.clone()}),
             "id":app,"resume":resume,"input_only":input_only,"directory":self.store.dir(),"server_certificate":host.record.server_certificate,"settings":settings,
             "display":{
                 "width":self.launcher.display.width,"height":self.launcher.display.height,"hz":self.launcher.display.refresh_hz}

@@ -46,3 +46,21 @@ typedef struct { uint32_t buttons; uint8_t lt,rt; int16_t lx,ly,rx,ry; uint16_t 
 NjUiPadReport nj_ui_pad(NjUi *,uint16_t index,uint16_t mask,const char *name,uint32_t buttons,uint8_t lt,uint8_t rt,int16_t lx,int16_t ly,int16_t rx,int16_t ry);
 size_t nj_av1c(const uint8_t *,size_t,uint8_t *,size_t);
 void nj_input(NjBridge *,const char *json);
+
+// Original Nightjar touch controls. Main thread; returned strings use nj_string_free.
+typedef struct {float cx,cy,width,height,opacity,reach; uint32_t hidden;} NjTouchSpec;
+typedef struct {float x,y,w,h; NjTouchSpec spec;} NjTouchBox;
+typedef struct {uint32_t flags,active; float x,y,origin_x,origin_y,press[4]; uint32_t animating;} NjTouchVisual;
+void nj_ui_touch_resize(NjUi *,float width,float height);
+NjTouchBox nj_ui_touch_box(const NjUi *,uint32_t control);
+void nj_ui_touch_config(NjUi *,uint32_t control,NjTouchSpec);
+bool nj_ui_touch_event(NjUi *,uint32_t control,uint64_t finger,uint32_t phase,float x,float y,double time);
+NjTouchVisual nj_ui_touch_visual(const NjUi *,uint32_t control,double time);
+void nj_ui_touch_release(NjUi *);
+uint32_t nj_ui_touch_glyph(NjUi *,int32_t glyph); // -1 reads, 0 Xbox / 1 PlayStation / 2 Nintendo.
+void nj_ui_touch_options(NjUi *,bool floating,float deadzone);
+void nj_ui_touch_preset(NjUi *,bool minimal);
+void nj_ui_touch_cluster(NjUi *,uint32_t control,bool split);
+char *nj_ui_touch_save(const NjUi *);
+bool nj_ui_touch_load(NjUi *,const char *);
+NjUiPadReport nj_ui_touch_report(const NjUi *);

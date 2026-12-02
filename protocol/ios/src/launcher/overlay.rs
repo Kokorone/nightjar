@@ -269,6 +269,12 @@ impl Shell {
                             ));
                             self.close_menu();
                         }
+                        if menu_style::action(ui, Icon::Sliders, "Edit on-screen controls", None)
+                            .clicked()
+                        {
+                            self.actions.push(json!({"action":"edit_touch_controls"}));
+                            self.close_menu();
+                        }
                     } else {
                         if menu_style::action(ui, Icon::Screen, "Video fit / fill", None).clicked()
                         {

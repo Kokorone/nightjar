@@ -25,12 +25,19 @@ assert any(frame >= 60 and buffers >= 6 and growths == 0 and fps >= 60 and meshe
 PY
 xcrun simctl io "$device" screenshot ios/build/simulator-launcher.png
 xcrun simctl terminate "$device" com.butterpollo.client
-xcrun simctl launch --stderr="$(pwd)/ios/build/controller-smoke.log" "$device" com.butterpollo.client --test-virtual-controller
-for _ in {1..30}; do
-  if grep -q 'NJ_CONTROLLER_SMOKE connected=2 disconnected=2' ios/build/controller-smoke.log; then break; fi
-  sleep 1
+for mode in resting pressed; do
+  extra=()
+  output=touch-controls.png
+  if [[ "$mode" == pressed ]]; then extra=(--pressed-preview); output=touch-controls-pressed.png; fi
+  xcrun simctl launch --stderr="$(pwd)/ios/build/touch-controls-$mode.log" "$device" com.butterpollo.client --test-touch-controls "${extra[@]}"
+  for _ in {1..30}; do
+    if grep -q 'NJ_TOUCH_SMOKE passed=1' "ios/build/touch-controls-$mode.log"; then break; fi
+    sleep 1
+  done
+  cat "ios/build/touch-controls-$mode.log"
+  xcrun simctl spawn "$device" launchctl list | grep 'com.butterpollo.client'
+  grep -q 'NJ_TOUCH_SMOKE passed=1' "ios/build/touch-controls-$mode.log"
+  xcrun simctl io "$device" screenshot "ios/build/$output"
+  xcrun simctl terminate "$device" com.butterpollo.client
 done
-cat ios/build/controller-smoke.log
-xcrun simctl spawn "$device" launchctl list | grep 'com.butterpollo.client'
-grep -q 'NJ_CONTROLLER_SMOKE connected=2 disconnected=2' ios/build/controller-smoke.log
-xcrun simctl terminate "$device" com.butterpollo.client
+cat ios/build/touch-controls-resting.log ios/build/touch-controls-pressed.log > ios/build/touch-controls-smoke.log

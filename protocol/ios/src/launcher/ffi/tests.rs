@@ -332,3 +332,10 @@ fn stream_bitrate_uses_resolved_auto_profile_and_host_acknowledgement() {
     drop(s);
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[test]
+fn touch_control_abi_layouts_match_native_header() {
+    assert_eq!(std::mem::size_of::<TouchSpec>(), 28);
+    assert_eq!(std::mem::size_of::<TouchBox>(), 44);
+    assert_eq!(std::mem::size_of::<TouchVisual>(), 44);
+}

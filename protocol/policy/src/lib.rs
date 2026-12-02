@@ -53,6 +53,7 @@ pub mod shortcuts;
 pub mod simple_profile;
 pub mod stats;
 pub mod stick;
+pub mod touch_pad;
 pub mod stream_menu;
 pub mod tile;
 pub mod trace;

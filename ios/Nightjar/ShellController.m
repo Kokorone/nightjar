@@ -2,6 +2,9 @@
 #import "Keyboard.h"
 #import "LauncherView.h"
 #import "Media.h"
+#import "PadMerge.h"
+#import "QuitRequest.h"
+#import "TouchDeck.h"
 #import <AVFoundation/AVFoundation.h>
 #import <CoreHaptics/CoreHaptics.h>
 #import <GameController/GameController.h>
@@ -18,6 +21,7 @@
                                 NSNetServiceDelegate, UIDocumentPickerDelegate,
                                 UITextFieldDelegate> {
   _Atomic(bool) _cancelRequested;
+  NJQuitRequest _quitRequest;
 }
 @property(nonatomic) NjBridge *bridge;
 @property(nonatomic, strong) NJMedia *media;
@@ -29,7 +33,9 @@
 @property(nonatomic, strong) UIButton *menu;
 @property(nonatomic, strong) UILabel *status;
 @property(nonatomic, strong) UITextField *keyboard;
-@property(nonatomic, strong) GCVirtualController *virtualController;
+@property(nonatomic, strong) NJTouchDeck *touchDeck;
+@property(nonatomic) BOOL physicalConnected;
+@property(nonatomic) uint16_t sentControllerMask;
 #if TARGET_OS_SIMULATOR
 @property(nonatomic) BOOL controllerSmokeStarted;
 #endif
@@ -53,8 +59,8 @@
 @property(nonatomic, strong)
     NSMutableDictionary<NSNumber *, id<CHHapticPatternPlayer>> *hapticPlayers;
 - (void)handleEngine:(NSDictionary *)event;
-- (void)setVirtualControllerEnabled:(BOOL)enabled
-                         completion:(void (^)(NSError *))completion;
+- (void)syncTouchControls;
+
 @end
 
 static NJRootController *root(void *c) {
@@ -96,55 +102,63 @@ static void engineEvent(void *c, const char *text) {
   return YES;
 }
 #if TARGET_OS_SIMULATOR
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+  return self.controllerSmokeStarted ? UIInterfaceOrientationMaskLandscapeRight
+                                     : [super supportedInterfaceOrientations];
+}
 - (void)viewDidAppear:(BOOL)animated {
   [super viewDidAppear:animated];
+  NSArray *args = NSProcessInfo.processInfo.arguments;
   if (!self.controllerSmokeStarted &&
-      [NSProcessInfo.processInfo.arguments
-          containsObject:@"--test-virtual-controller"]) {
+      [args containsObject:@"--test-touch-controls"]) {
     self.controllerSmokeStarted = YES;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC),
+    [self setNeedsUpdateOfSupportedInterfaceOrientations];
+    UIWindowScene *scene = self.view.window.windowScene;
+    [scene
+        requestGeometryUpdateWithPreferences:
+            [[UIWindowSceneGeometryPreferencesIOS alloc]
+                initWithInterfaceOrientations:
+                    UIInterfaceOrientationMaskLandscapeRight]
+                                errorHandler:^(NSError *error) {
+                                  NSLog(@"Touch preview rotation: %@", error);
+                                }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
                    dispatch_get_main_queue(), ^{
-                     [self testVirtualControllerRound:0];
+                     [self tryTouchSmoke:0];
                    });
   }
 }
-- (void)testVirtualControllerRound:(NSUInteger)round {
-  if (round == 2) {
-    fprintf(stderr, "NJ_CONTROLLER_SMOKE connected=2 disconnected=2\n");
+- (void)tryTouchSmoke:(NSUInteger)attempt {
+  if (self.view.bounds.size.width <= self.view.bounds.size.height) {
+    if (attempt >= 24) {
+      fprintf(stderr, "NJ_TOUCH_SMOKE passed=0 rotation_failed=1\n");
+      fflush(stderr);
+      return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2),
+                   dispatch_get_main_queue(), ^{
+                     [self tryTouchSmoke:attempt + 1];
+                   });
+    return;
+  }
+  [self.launcher send:@{@"type" : @"stream", @"running" : @YES}];
+  [self.touchDeck setActive:YES];
+  [self.view layoutIfNeeded];
+  [self.touchDeck layoutIfNeeded];
+  [self actions:@{
+    @"menu" : @NO,
+    @"actions" : @[ @{@"action" : @"edit_touch_controls"} ]
+  }];
+  BOOL editor = self.touchDeck.editing;
+  [self.touchDeck finishEditing:NO];
+  if (!editor) {
+    fprintf(stderr, "NJ_TOUCH_SMOKE passed=0 editor_route=0\n");
     fflush(stderr);
     return;
   }
-  [self
-      setVirtualControllerEnabled:YES
-                       completion:^(NSError *error) {
-                         if (error) {
-                           fprintf(stderr, "NJ_CONTROLLER_SMOKE failed=%s\n",
-                                   error.localizedDescription.UTF8String);
-                           fflush(stderr);
-                           return;
-                         }
-                         dispatch_after(
-                             dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2),
-                             dispatch_get_main_queue(), ^{
-                               if (!self.virtualController.controller
-                                        .extendedGamepad) {
-                                 fprintf(
-                                     stderr,
-                                     "NJ_CONTROLLER_SMOKE failed=no_gamepad\n");
-                                 fflush(stderr);
-                                 return;
-                               }
-                               [self setVirtualControllerEnabled:NO
-                                                      completion:nil];
-                               dispatch_after(
-                                   dispatch_time(DISPATCH_TIME_NOW,
-                                                 NSEC_PER_SEC / 2),
-                                   dispatch_get_main_queue(), ^{
-                                     [self
-                                         testVirtualControllerRound:round + 1];
-                                   });
-                             });
-                       }];
+  [self.touchDeck
+      runSmokeWithPressedPreview:[NSProcessInfo.processInfo.arguments
+                                     containsObject:@"--pressed-preview"]];
 }
 #endif
 - (BOOL)prefersHomeIndicatorAutoHidden {
@@ -205,7 +219,17 @@ static void engineEvent(void *c, const char *text) {
         constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor]
   ]];
   self.launcher.shell = nj_ui_new(self.directory.UTF8String);
+  self.touchDeck = [[NJTouchDeck alloc] initWithFrame:CGRectZero];
+  self.touchDeck.shell = self.launcher.shell;
+  [self.view addSubview:self.touchDeck];
   __weak NJRootController *weak = self;
+  self.touchDeck.changed = ^{
+    [weak syncTouchControls];
+    [weak.view setNeedsLayout];
+  };
+  self.touchDeck.inputChanged = ^{
+    [weak pollControllers];
+  };
   self.launcher.actions = ^(NSDictionary *f) {
     [weak actions:f];
   };
@@ -312,8 +336,13 @@ static void engineEvent(void *c, const char *text) {
   [super viewDidLayoutSubviews];
   CGRect safe =
       UIEdgeInsetsInsetRect(self.view.bounds, self.view.safeAreaInsets);
+  self.touchDeck.frame = safe;
+  [self.touchDeck layoutIfNeeded];
+  CGPoint menu = (!self.touchDeck.hidden && !self.menuOpen)
+                     ? [self.touchDeck menuOrigin]
+                     : CGPointMake(safe.size.width - 50, 8);
   self.menu.frame =
-      CGRectMake(CGRectGetMaxX(safe) - 50, CGRectGetMinY(safe) + 8, 42, 36);
+      CGRectMake(safe.origin.x + menu.x, safe.origin.y + menu.y, 42, 36);
   self.status.frame =
       CGRectMake(CGRectGetMidX(safe) - 160, CGRectGetMidY(safe) - 40, 320, 80);
   self.keyboard.frame = CGRectMake(safe.origin.x + 12, safe.origin.y + 55,
@@ -420,8 +449,12 @@ static void engineEvent(void *c, const char *text) {
       else
         [self.keyboard resignFirstResponder];
     } else if ([s isEqual:@"touch_controls"])
-      [self toggleVirtualController];
-    else if ([s isEqual:@"mute"])
+      [self toggleTouchControls];
+    else if ([s isEqual:@"edit_touch_controls"]) {
+      [self.keyboard resignFirstResponder];
+      self.keyboard.hidden = YES;
+      [self.touchDeck beginEditing:self];
+    } else if ([s isEqual:@"mute"])
       [self.media setMuted:[a[@"value"] boolValue]];
     else if ([s isEqual:@"microphone"])
       [self.media setMicrophoneEnabled:[a[@"enabled"] boolValue]];
@@ -488,11 +521,17 @@ static void engineEvent(void *c, const char *text) {
       [self hostRequest:@{@"op" : @"host", @"panel" : a[@"panel"]}
                   title:a[@"panel"]];
   }
+  [self syncTouchControls];
 }
 - (void)start:(NSDictionary *)plan {
   if (self.running || self.stopping)
     return;
   self.launchPlan = plan;
+  self.touchDeck.profile =
+      plan[@"touch_profile"]
+          ?: [NSString
+                 stringWithFormat:@"%@:%@", plan[@"address"], plan[@"id"]];
+  _quitRequest = (NJQuitRequest){0};
   self.userStopped = NO;
   atomic_store(&_cancelRequested, false);
   [self.media applySettings:plan[@"settings"]];
@@ -536,6 +575,8 @@ static void engineEvent(void *c, const char *text) {
   [self.launcher send:@{@"type" : @"menu"}];
 }
 - (BOOL)streamInput:(NSDictionary *)v {
+  if (self.touchDeck.editing)
+    return YES;
   if (!self.running || self.menuOpen)
     return NO;
   NSString *phase = v[@"phase"];
@@ -589,6 +630,8 @@ static void engineEvent(void *c, const char *text) {
   if (self.stopping)
     return;
   self.stopping = YES;
+  [self.touchDeck finishEditing:NO];
+  [self.touchDeck setActive:NO];
   atomic_store(&_cancelRequested, true);
   nj_cancel(self.bridge);
   [self.media setMicrophoneEnabled:NO];
@@ -604,8 +647,8 @@ static void engineEvent(void *c, const char *text) {
       self.status.hidden = YES;
       self.keyboard.hidden = YES;
       [self.keyboard resignFirstResponder];
-      [self.virtualController disconnect];
-      self.virtualController = nil;
+      [self.touchDeck releaseInputs];
+      self.sentControllerMask = 0;
       UIApplication.sharedApplication.idleTimerDisabled = NO;
       [self.launcher send:@{@"type" : @"stream", @"running" : @NO}];
       if (then)
@@ -614,6 +657,9 @@ static void engineEvent(void *c, const char *text) {
   });
 }
 - (void)handleEngine:(NSDictionary *)e {
+  if (e[@"terminated"] && self.running && !self.stopping &&
+      nj_quit_hold_termination(&_quitRequest))
+    return;
   if (e[@"led"]) {
     NSUInteger slot = [e[@"led"] unsignedIntegerValue];
     NSArray<GCController *> *pads = GCController.controllers;
@@ -732,6 +778,7 @@ static void engineEvent(void *c, const char *text) {
   });
 }
 - (void)confirmQuit {
+  NSDictionary *plan = self.launchPlan;
   UIAlertController *a = [UIAlertController
       alertControllerWithTitle:@"Quit game?"
                        message:@"This closes the running game on your PC."
@@ -743,21 +790,42 @@ static void engineEvent(void *c, const char *text) {
                    actionWithTitle:@"Quit game"
                              style:UIAlertActionStyleDestructive
                            handler:^(UIAlertAction *action) {
+                             if (self.launchPlan != plan ||
+                                 !nj_quit_begin(&self->_quitRequest,
+                                                self.running, self.stopping,
+                                                self.userStopped))
+                               return;
+                             self.userStopped = YES;
                              dispatch_async(self.worker, ^{
                                NSDictionary *reply = [self request:@{
                                  @"op" : @"quit",
-                                 @"id" : self.launchPlan[@"id"]
+                                 @"id" : plan[@"id"]
                                }];
                                dispatch_async(dispatch_get_main_queue(), ^{
+                                 if (self.launchPlan != plan)
+                                   return;
+                                 BOOL ended =
+                                     nj_quit_finish(&self->_quitRequest);
+                                 if (self.stopping || !self.running)
+                                   return;
                                  if ([reply[@"ok"] boolValue] &&
                                      [reply[@"value"] boolValue]) {
                                    self.userStopped = YES;
                                    [self stopThen:nil];
-                                 } else
-                                   [self message:@"Could not quit game"
-                                            body:reply[@"error"]
-                                                     ?: @"The PC refused the "
-                                                        @"request."];
+                                 } else {
+                                   self.userStopped =
+                                       self->_quitRequest.priorUserStopped;
+                                   void (^showError)(void) = ^{
+                                     [self message:@"Could not quit game"
+                                              body:reply[@"error"]
+                                                       ?: @"The PC refused the "
+                                                          @"request."];
+                                   };
+                                   if (ended)
+                                     [self stopThen:showError];
+                                   else
+                                     showError();
+                                 }
                                });
                              });
                            }]];
@@ -894,66 +962,42 @@ static void engineEvent(void *c, const char *text) {
   [self input:@{@"kind" : @"key", @"code" : @0x0d, @"down" : @NO}];
   return YES;
 }
-- (void)toggleVirtualController {
-  [self setVirtualControllerEnabled:!self.virtualController
-                         completion:^(NSError *error) {
-                           if (error)
-                             [self message:@"On-screen controller"
-                                      body:error.localizedDescription];
-                         }];
+- (void)syncTouchControls {
+#if TARGET_OS_SIMULATOR
+  if (self.controllerSmokeStarted) {
+    [self.touchDeck setActive:YES];
+    self.menu.hidden = YES;
+    return;
+  }
+#endif
+  BOOL alongside =
+      self.touchDeck.ownPlayer &&
+      [self.launchPlan[@"settings"][@"multi_controller"] boolValue];
+  BOOL visible =
+      self.running && !self.stopping && !self.menuOpen &&
+      self.keyboard.hidden &&
+      (self.touchDeck.editing ||
+       (self.touchDeck.enabled &&
+        (!self.physicalConnected || !self.touchDeck.autoHide || alongside)));
+  [self.touchDeck setActive:visible];
+  self.menu.hidden = !self.running || self.touchDeck.editing;
 }
-- (void)setVirtualControllerEnabled:(BOOL)enabled
-                         completion:(void (^)(NSError *))completion {
-  if (!enabled) {
-    [self.virtualController disconnect];
-    self.virtualController = nil;
-    if (completion)
-      completion(nil);
-    return;
+- (void)toggleTouchControls {
+  self.touchDeck.enabled = !self.touchDeck.enabled;
+  if (self.touchDeck.enabled) {
+    [self.keyboard resignFirstResponder];
+    self.keyboard.hidden = YES;
   }
-  // The system overlay belongs to an active UIWindowScene, not a legacy
-  // UIWindow.
-  if (!self.view.window.windowScene ||
-      self.view.window.windowScene.activationState !=
-          UISceneActivationStateForegroundActive) {
-    if (completion)
-      completion([NSError
-          errorWithDomain:@"Nightjar"
-                     code:1
-                 userInfo:@{
-                   NSLocalizedDescriptionKey : @"Open Nightjar before enabling "
-                                               @"the on-screen controller."
-                 }]);
-    return;
-  }
-  GCVirtualControllerConfiguration *c = [GCVirtualControllerConfiguration new];
-  c.elements = [NSSet setWithArray:@[
-    GCInputLeftThumbstick, GCInputRightThumbstick, GCInputButtonA,
-    GCInputButtonB, GCInputButtonX, GCInputButtonY, GCInputLeftShoulder,
-    GCInputRightShoulder, GCInputLeftTrigger, GCInputRightTrigger
-  ]];
-  self.virtualController =
-      [[GCVirtualController alloc] initWithConfiguration:c];
-  GCVirtualController *controller = self.virtualController;
-  __weak NJRootController *weak = self;
-  [controller connectWithReplyHandler:^(NSError *error) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-      NJRootController *owner = weak;
-      if (!owner || owner.virtualController != controller)
-        return;
-      if (error) {
-        [controller disconnect];
-        owner.virtualController = nil;
-      }
-      if (completion)
-        completion(error);
-    });
-  }];
+  [self syncTouchControls];
 }
 - (void)pollControllers {
   NSArray<GCController *> *controllers = GCController.controllers;
   uint16_t mask =
       controllers.count >= 16 ? 0xffff : (1 << controllers.count) - 1;
+  self.physicalConnected = controllers.count > 0;
+  [self syncTouchControls];
+  NjUiPadReport combined[16] = {{0}};
+  uint16_t outputMask = 0;
   uint32_t first = 0;
   for (NSUInteger i = 0; i < MIN(16, controllers.count); i++) {
     GCExtendedGamepad *g = controllers[i].extendedGamepad;
@@ -997,13 +1041,40 @@ static void engineEvent(void *c, const char *text) {
         g.leftThumbstick.yAxis.value * 32767,
         g.rightThumbstick.xAxis.value * 32767,
         g.rightThumbstick.yAxis.value * 32767);
-    if (self.running && !self.menuOpen)
-      nj_controller(self.bridge, report.number, report.mask, report.buttons,
-                    report.lt, report.rt, report.lx, report.ly, report.rx,
-                    report.ry);
+    if (report.mask && report.number < 16) {
+      nj_pad_merge(&combined[report.number], report);
+      outputMask |= report.mask;
+    }
   }
-  if (!controllers.count && self.running)
-    nj_controller(self.bridge, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  BOOL separate = self.touchDeck.ownPlayer &&
+                  [self.launchPlan[@"settings"][@"multi_controller"] boolValue];
+  BOOL attached = self.touchDeck.enabled &&
+                  (!controllers.count || !self.touchDeck.autoHide || separate);
+  if (attached) {
+    NjUiPadReport touch = nj_ui_touch_report(self.launcher.shell);
+    if (touch.mask) {
+      NSUInteger slot =
+          separate && controllers.count < 16 ? controllers.count : 0;
+      outputMask |= (uint16_t)(1 << slot);
+      if (!self.touchDeck.hidden && !self.touchDeck.editing)
+        nj_pad_merge(&combined[slot], touch);
+    }
+  }
+  if (self.running) {
+    uint16_t send = outputMask | self.sentControllerMask;
+    for (uint16_t i = 0; i < 16; i++)
+      if (send & (1 << i)) {
+        NjUiPadReport report = (!self.menuOpen && !self.touchDeck.editing &&
+                                !self.stopping && !self->_quitRequest.pending)
+                                   ? combined[i]
+                                   : (NjUiPadReport){0};
+        nj_controller(self.bridge, i, outputMask, report.buttons, report.lt,
+                      report.rt, report.lx, report.ly, report.rx, report.ry);
+      }
+    self.sentControllerMask = outputMask;
+  }
+  if (self.touchDeck.editing)
+    return;
   uint32_t pressed = first & ~self.lastButtons;
   self.lastButtons = first;
   if ((first & 0x30) == 0x30 && self.running && pressed)
@@ -1033,7 +1104,7 @@ static void engineEvent(void *c, const char *text) {
           GCKeyCode key, BOOL down) {
           NJRootController *s = weak;
           uint16_t vk = nj_key_vk((uint32_t)key);
-          if (s.running && !s.menuOpen && vk)
+          if (s.running && !s.menuOpen && !s.touchDeck.editing && vk)
             [s input:@{@"kind" : @"key", @"code" : @(vk), @"down" : @(down)}];
         };
   };
@@ -1048,25 +1119,25 @@ static void engineEvent(void *c, const char *text) {
     m.mouseInput.mouseMovedHandler =
         ^(GCMouseInput *input, float dx, float dy) {
           NJRootController *s = weak;
-          if (s.running && !s.menuOpen)
+          if (s.running && !s.menuOpen && !s.touchDeck.editing)
             nj_mouse(s.bridge, dx, -dy);
         };
     m.mouseInput.leftButton.pressedChangedHandler =
         ^(GCControllerButtonInput *b, float v, BOOL down) {
           NJRootController *s = weak;
-          if (s.running && !s.menuOpen)
+          if (s.running && !s.menuOpen && !s.touchDeck.editing)
             nj_button(s.bridge, 1, down);
         };
     m.mouseInput.rightButton.pressedChangedHandler =
         ^(GCControllerButtonInput *b, float v, BOOL down) {
           NJRootController *s = weak;
-          if (s.running && !s.menuOpen)
+          if (s.running && !s.menuOpen && !s.touchDeck.editing)
             nj_button(s.bridge, 3, down);
         };
     m.mouseInput.scroll.valueChangedHandler =
         ^(GCControllerDirectionPad *pad, float x, float y) {
           NJRootController *s = weak;
-          if (s.running && !s.menuOpen)
+          if (s.running && !s.menuOpen && !s.touchDeck.editing)
             [s input:@{@"kind" : @"scroll", @"delta" : @((int)(y * 120))}];
         };
   };
@@ -1078,6 +1149,8 @@ static void engineEvent(void *c, const char *text) {
   connectMouse(nil);
 }
 - (void)background {
+  [self.touchDeck finishEditing:NO];
+  [self.touchDeck releaseInputs];
   self.userStopped = YES;
   if (self.running)
     [self disconnect];

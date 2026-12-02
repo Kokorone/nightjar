@@ -2,7 +2,7 @@
 
 Compared against upstream `b931bf1ab20ea43812b6ba10ede2fb28bf12c339`. “Implemented” means a code path is connected; it is not a claim of physical-device validation. Check BUILD-VERIFICATION.md for the precise binary and tests. No host brand names gate optional features: adapters use `HostCapabilities` and host responses.
 
-| Area | iOS 0.2.1 | Limits / remaining work |
+| Area | iOS 0.2.2 | Limits / remaining work |
 | --- | --- | --- |
 | Original launcher design | Reuses `nightjar-desktop-ui` directly | Phone navigation/hero adapt to narrow widths; baked glass, no live blur renderer |
 | UI scrolling and rendering | Touch release/cancel clears pointer; display refresh requested; reusable Metal mesh buffers | Regression replay and simulator buffer-reuse check; physical-device FPS still needs measurement |
@@ -28,7 +28,7 @@ Compared against upstream `b931bf1ab20ea43812b6ba10ede2fb28bf12c339`. “Impleme
 | Opus audio | Stereo, 5.1/7.1 decode, native multichannel output or downmix | Surround route, channel-order and interruption tests required |
 | Passthrough / spatial audio / 7.1.4 | Not implemented | PCM/AC3/EAC3, spatial renderer and controller audio pending |
 | Microphone | Permission, native capture/resample, mono Opus, encrypted engine channel | Enable before stream; echo/noise/auto-gain/mic-only mode pending |
-| Physical / virtual controllers | GameController, up to 16 slots, Apple on-screen controller | Original Android custom touch-deck/layout editor pending |
+| Physical / virtual controllers | GameController, up to 16 slots; original Nightjar modern touch gamepad and core layout editor | Full Pad Studio cluster reconstruction, Steam touch/back/grip controls, pointer/WASD/custom bindings and per-controller layout selection pending; see TOUCH-CONTROLS.md |
 | Controller Studio / mapping / dead zones / face swap | Original mapping applied to native reports | Device identity arrival, connect-as, gyro mapping, sensors, touchpad/paddles and battery transport pending |
 | Rumble / LED | Basic GameController haptics and light callback | Hardware support varies; adaptive triggers/trigger rumble and PCM haptics pending |
 | Keyboard / mouse / touch | USB HID → VK, text, click, scroll, relative/absolute modes | Key repeat/modifier edge cases, held-key release, full pen/multitouch protocol and pointer lock need work |

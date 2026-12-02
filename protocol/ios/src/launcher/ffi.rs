@@ -2,6 +2,8 @@ use super::*;
 use std::ffi::{CStr, c_char, c_void};
 #[cfg(test)]
 mod tests;
+mod touch;
+pub use touch::*;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
