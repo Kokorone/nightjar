@@ -26,10 +26,10 @@ PY
 xcrun simctl io "$device" screenshot ios/build/simulator-launcher.png
 xcrun simctl terminate "$device" com.butterpollo.client
 for mode in resting pressed; do
-  extra=()
+  args=(--test-touch-controls)
   output=touch-controls.png
-  if [[ "$mode" == pressed ]]; then extra=(--pressed-preview); output=touch-controls-pressed.png; fi
-  xcrun simctl launch --stderr="$(pwd)/ios/build/touch-controls-$mode.log" "$device" com.butterpollo.client --test-touch-controls "${extra[@]}"
+  if [[ "$mode" == pressed ]]; then args+=(--pressed-preview); output=touch-controls-pressed.png; fi
+  xcrun simctl launch --stderr="$(pwd)/ios/build/touch-controls-$mode.log" "$device" com.butterpollo.client "${args[@]}"
   for _ in {1..30}; do
     if grep -q 'NJ_TOUCH_SMOKE passed=1' "ios/build/touch-controls-$mode.log"; then break; fi
     sleep 1
