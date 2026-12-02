@@ -128,18 +128,21 @@ static void button_disc(CGContextRef c, CGPoint p, CGFloat rx, CGFloat ry,
   disc(c, p, rx, ry, blend(fill, pressedFill, level),
        blend(rim, pressedRim, level), 1.5 * level);
 }
+static void glow_slab(CGContextRef c, CGRect r, CGFloat radius, CGFloat level) {
+  if (level <= 0)
+    return;
+  CGFloat shares[] = {.36, .22, .11, .05};
+  for (int i = 0; i < 4; i++) {
+    CGFloat out = (i + .5) * 13 / 4.0;
+    rounded(c, CGRectInset(r, -out, -out), radius + out,
+            fade(pressedRim, level * shares[i]), 13 / 4.0);
+  }
+}
 static void slab(CGContextRef c, CGRect box, CGFloat radius, CGFloat level) {
+  glow_slab(c, box, radius, level);
   CGFloat sink = level * 1.5;
   CGRect r = CGRectInset(box, sink + .75, sink + .75);
   CGFloat rad = MAX(0, radius - sink - .75);
-  if (level > 0) {
-    CGFloat shares[] = {.36, .22, .11, .05};
-    for (int i = 0; i < 4; i++) {
-      CGFloat out = (i + .5) * 13 / 4.0;
-      rounded(c, CGRectInset(r, -out, -out), rad + out,
-              fade(pressedRim, level * shares[i]), 13 / 4.0);
-    }
-  }
   rounded(c, r, rad, inkShadow, 3.5);
   rounded(c, r, rad, blend(fill, pressedFill, level), 0);
   CGFloat inset = 1.5 * 1.35;
@@ -224,6 +227,27 @@ static void cross(CGContextRef c, CGRect b, NjTouchVisual v) {
           r = size * .07;
   CGRect a = CGRectInset(b, 3.75, 3.75);
   CGPoint p = CGPointMake(CGRectGetMidX(b), CGRectGetMidY(b));
+  // PadPainterHalo: each arm spills only beyond its own bar, outside the cross.
+  CGFloat l = b.origin.x + 3, t = b.origin.y + 3, right = CGRectGetMaxX(b) - 3,
+          bottom = CGRectGetMaxY(b) - 3;
+  CGRect halos[] = {
+      CGRectMake(p.x - arm / 2, t, arm, p.y - arm / 2 - t),
+      CGRectMake(p.x - arm / 2, p.y + arm / 2, arm, bottom - p.y - arm / 2),
+      CGRectMake(l, p.y - arm / 2, p.x - arm / 2 - l, arm),
+      CGRectMake(p.x + arm / 2, p.y - arm / 2, right - p.x - arm / 2, arm)};
+  CGRect clips[] = {
+      CGRectMake(l - 13, t - 13, right - l + 26, p.y - arm / 2 - t + 13),
+      CGRectMake(l - 13, p.y + arm / 2, right - l + 26,
+                 bottom + 13 - p.y - arm / 2),
+      CGRectMake(l - 13, t - 13, p.x - arm / 2 - l + 13, bottom - t + 26),
+      CGRectMake(p.x + arm / 2, t - 13, right + 13 - p.x - arm / 2,
+                 bottom - t + 26)};
+  for (int i = 0; i < 4; i++) {
+    CGContextSaveGState(c);
+    CGContextClipToRect(c, clips[i]);
+    glow_slab(c, halos[i], r, v.press[i]);
+    CGContextRestoreGState(c);
+  }
   CGPathRef path = plus(a, arm, r);
   color(c, inkShadow, YES);
   CGContextSetLineWidth(c, 3.5);
@@ -270,18 +294,15 @@ static void cross(CGContextRef c, CGRect b, NjTouchVisual v) {
                           : 0,
             s = arm * .22;
     CGPoint tip =
-        CGPointMake(centers[i][0] + dx * s * .5, centers[i][1] + dy * s * .5);
+        CGPointMake(centers[i][0] + dx * s * .6, centers[i][1] + dy * s * .6);
     for (int pass = 0; pass < 2; pass++) {
       uint32_t ink = pass ? label : fade(inkShadow, 1.75);
       CGFloat weight = pass ? 1.75 : 3.75;
-      line(c,
-           CGPointMake(tip.x - dx * s + dy * s * .6,
-                       tip.y - dy * s - dx * s * .6),
+      line(c, CGPointMake(tip.x - dx * s - dy * s, tip.y - dy * s + dx * s),
            tip, ink, weight);
       line(c, tip,
-           CGPointMake(tip.x - dx * s - dy * s * .6,
-                       tip.y - dy * s + dx * s * .6),
-           ink, weight);
+           CGPointMake(tip.x - dx * s + dy * s, tip.y - dy * s - dx * s), ink,
+           weight);
     }
   }
   CGPathRelease(path);
@@ -295,6 +316,7 @@ void nj_draw_touch_control(CGContextRef c, NSUInteger i, CGRect b,
   CGFloat size = MIN(b.size.width, b.size.height), level = v.press[0];
   if (i < 2) {
     CGFloat base = size / 2 - 1.5, knob = size * .2;
+    glow(c, p, base, base, level);
     disc(c, p, base, base, fill, blend(rim, pressedRim, level), 0);
     circle(c, p.x, p.y, base * .86, 0x44000000, 0);
     circle(c, p.x, p.y, base * .86,
@@ -354,6 +376,23 @@ void nj_draw_touch_control(CGContextRef c, NSUInteger i, CGRect b,
   }
   if (i == 3 || i >= 16 && i <= 19) {
     CGFloat points[][2] = {{.5, .78}, {.78, .5}, {.22, .5}, {.5, .22}};
+    if (i == 3) {
+      // Original face halo is behind every body and clipped out of all four.
+      CGContextSaveGState(c);
+      CGContextAddRect(c, CGContextGetClipBoundingBox(c));
+      for (NSUInteger n = 0; n < 4; n++) {
+        CGFloat x = b.origin.x + points[n][0] * b.size.width,
+                y = b.origin.y + points[n][1] * b.size.height, r = size * .19;
+        CGContextAddEllipseInRect(c, CGRectMake(x - r, y - r, r * 2, r * 2));
+      }
+      CGContextEOClip(c);
+      for (NSUInteger n = 0; n < 4; n++)
+        glow(c,
+             CGPointMake(b.origin.x + points[n][0] * b.size.width,
+                         b.origin.y + points[n][1] * b.size.height),
+             size * .19, size * .19, v.press[n]);
+      CGContextRestoreGState(c);
+    }
     NSUInteger order[] = {0, 1, 2, 3};
     if (swapped) {
       order[0] = 1;
@@ -368,7 +407,11 @@ void nj_draw_touch_control(CGContextRef c, NSUInteger i, CGRect b,
                        : p;
       CGFloat r = i == 3 ? size * .19 : size / 2 - 3,
               press = v.press[i == 3 ? n : 0];
-      button_disc(c, at, r, r, press);
+      if (i == 3)
+        disc(c, at, r, r, blend(fill, pressedFill, press),
+             blend(rim, pressedRim, press), 1.5 * press);
+      else
+        button_disc(c, at, r, r, press);
       circle(c, at.x, at.y, (r - 1.5 * press) * .78,
              blend(fade(rim, .22), fade(pressedRim, .55), press), 1);
       glyph(c, family, i == 3 ? order[n] : i - 16, at, r - 1.5 * press);
@@ -414,26 +457,25 @@ void nj_draw_touch_control(CGContextRef c, NSUInteger i, CGRect b,
   }
   if (i >= 20) {
     CGRect rect = CGRectInset(b, 3, 3);
-    slab(c, rect, MIN(b.size.width, b.size.height) * .07 / .34, level);
+    slab(c, rect,
+         MIN(size * .07 / .34, MIN(rect.size.width, rect.size.height) / 2),
+         level);
     CGFloat dx = i == 22   ? -1
                  : i == 23 ? 1
                            : 0,
             dy = i == 20   ? -1
                  : i == 21 ? 1
                            : 0,
-            s = size * .22;
-    CGPoint tip = CGPointMake(p.x + dx * s * .5, p.y + dy * s * .5);
+            s = MIN(rect.size.width, rect.size.height) * .22;
+    CGPoint tip = CGPointMake(p.x + dx * s * .6, p.y + dy * s * .6);
     for (int pass = 0; pass < 2; pass++) {
       uint32_t ink = pass ? label : fade(inkShadow, 1.75);
       CGFloat weight = pass ? 1.75 : 3.75;
-      line(c,
-           CGPointMake(tip.x - dx * s + dy * s * .6,
-                       tip.y - dy * s - dx * s * .6),
+      line(c, CGPointMake(tip.x - dx * s - dy * s, tip.y - dy * s + dx * s),
            tip, ink, weight);
       line(c, tip,
-           CGPointMake(tip.x - dx * s - dy * s * .6,
-                       tip.y - dy * s + dx * s * .6),
-           ink, weight);
+           CGPointMake(tip.x - dx * s + dy * s, tip.y - dy * s - dx * s), ink,
+           weight);
     }
     return;
   }
@@ -455,12 +497,18 @@ void nj_draw_touch_control(CGContextRef c, NSUInteger i, CGRect b,
       CGFloat w = g * 1.1, h = g * .85, o = g * .35;
       CGRect front = CGRectMake(p.x - w / 2 + o, p.y - h / 2 + o, w, h);
       rounded(c, front, g * .15, ink, weight);
+      line(c, CGPointMake(front.origin.x, CGRectGetMaxY(front) - 2 * o),
+           CGPointMake(front.origin.x - 2 * o, CGRectGetMaxY(front) - 2 * o),
+           ink, weight);
       line(c, CGPointMake(front.origin.x - 2 * o, CGRectGetMaxY(front) - 2 * o),
            CGPointMake(front.origin.x - 2 * o, front.origin.y - 2 * o), ink,
            weight);
       line(c, CGPointMake(front.origin.x - 2 * o, front.origin.y - 2 * o),
            CGPointMake(CGRectGetMaxX(front) - 2 * o, front.origin.y - 2 * o),
            ink, weight);
+      line(c, CGPointMake(CGRectGetMaxX(front) - 2 * o, front.origin.y - 2 * o),
+           CGPointMake(CGRectGetMaxX(front) - 2 * o, front.origin.y), ink,
+           weight);
     } else {
       line(c, CGPointMake(p.x - g * .8, p.y - g * .05),
            CGPointMake(p.x, p.y - g * .8), ink, weight);
